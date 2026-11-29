@@ -18,3 +18,5 @@ test-results.txt
 
 # Local real-data import files
 imports/
+
+.vercel
