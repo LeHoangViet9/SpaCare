@@ -57,6 +57,27 @@ function AdvanceInvoiceHarness() {
  return <><FormModal catalogs={fixture} busy={false} error="" onClose={()=>{}} onSubmit={values=>setSaved(JSON.stringify(values))} spec={{title:'Lập hóa đơn trước khi thực hiện',action:'invoice',defaults:{customerId:customer},fields:[{key:'customerId',label:'Khách hàng',remoteCustomers:true},{key:'staffId',label:'Kỹ thuật viên khi thực hiện ngay',optional:true,options:[[id,'Chủ spa kiểm thử']]}]}}/><output hidden id="saved-advance">{saved}</output></>;
 }
 function invoiceDeadlineDetail(){
+ const productCase=new URLSearchParams(location.search).get('productDetail');
+ if(productCase){
+  const line={productId:'3'.repeat(24),name:'SYNTHETIC Product 1',quantity:1,unit:'Sản phẩm',unitPrice:50000,total:50000};
+  const productItems=productCase==='multiple'?[line,{...line,productId:'4'.repeat(24),name:'SYNTHETIC Product 2',quantity:2,unitPrice:25000}]:[line];
+  const total=productCase==='multiple'?100000:productCase==='free'?0:50000;
+  return {...detailFixture,invoice:{_id:id,code:'HD000031',customerId:customer,kind:productCase==='mixed'?'SERVICE':'PRODUCT',
+   description:productCase==='note'?'Ghi chú riêng cần giữ':productCase==='mixed'?'Dịch vụ kèm hàng':productItems.map(item=>item.name).join(' + '),
+   total,paid:Math.min(total,50000),createdAt:'2026-11-05T05:00:00Z',creatorName:'Preview Owner',
+   ...(productCase==='missing-seller'?{}:{productSellerId:'2'.repeat(24),productSellerName:'Nhân viên bán Bình'}),
+   ...(productCase==='legacy'?{productId:line.productId,productName:line.name,productSku:'SKU-1',quantity:2,productUnit:'chai',unitPrice:25000}
+    :{productItems:productCase==='free'?[{...line,unitPrice:0,total:0}]:productItems})},
+   payments:total?[{_id:'product-payment',method:'CASH',amount:50000}]:[],
+   events:[{_id:'product-created',action:'productInvoice',createdAt:'2026-11-05T05:00:00Z'}],
+  };
+ }
+ if(new URLSearchParams(location.search).has('productHistory'))return {...detailFixture,invoice:{...detailFixture.invoice,kind:'PRODUCT'},events:[
+  {_id:'e1',action:'productInvoice',createdAt:'2026-11-05T05:00:00Z'},
+  {_id:'e2',action:'payment',createdAt:'2026-11-05T05:01:00Z',details:{amount:500000}},
+  {_id:'e3',action:'splitPayment',createdAt:'2026-11-05T05:02:00Z',details:{amount:1000000}},
+  {_id:'e4',action:'untranslatedInternalEvent',createdAt:'2026-11-05T05:03:00Z'},
+ ]};
  if(new URLSearchParams(location.search).has('programSnapshot'))return {...detailFixture,invoice:{...detailFixture.invoice,subtotal:2000000,discount:{type:'PERCENT',value:25,amount:500000,programId:'8'.repeat(24),programCode:'GG_OLD',programName:'Chương trình cũ'}}};
  const variant=new URLSearchParams(location.search).get('deadlineCase');
  if(!variant)return detailFixture;

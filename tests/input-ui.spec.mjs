@@ -405,6 +405,51 @@ for(const scenario of [
  await page.screenshot({path:testInfo.outputPath(scenario.name.replaceAll(' ','-')+'.png')});
 });
 
+for(const variant of ['single','multiple','legacy','missing-seller','free','note','mixed'])test(`product invoice detail: ${variant} lists products once and separates seller from creator`,async({page},testInfo)=>{
+ await page.goto('/invoice-detail?productDetail='+variant);
+ const dialog=page.getByRole('dialog',{name:'Chi tiết hóa đơn'});
+ const products=dialog.getByRole('region',{name:'Sản phẩm trong hóa đơn'});
+ await expect(products).toBeVisible();
+ expect((await dialog.innerText()).match(/SYNTHETIC Product 1/g)).toHaveLength(1);
+ const rows=products.locator(':scope > p');await expect(rows).toHaveCount(variant==='multiple'?2:1);
+ await expect(rows.first()).toContainText(variant==='legacy'?'Số lượng: 2 chai':'Số lượng: 1 Sản phẩm');
+ await expect(rows.first()).toContainText('Đơn giá: '+(variant==='free'?'0 đ':variant==='legacy'?'25.000 đ':'50.000 đ'));
+ await expect(rows.first()).toContainText('Thành tiền: '+(variant==='free'?'0 đ':'50.000 đ'));
+ if(variant==='multiple'){
+  expect((await dialog.innerText()).match(/SYNTHETIC Product 2/g)).toHaveLength(1);
+  await expect(rows.nth(1)).toContainText('Số lượng: 2 Sản phẩm · Đơn giá: 25.000 đ');
+  await expect(rows.nth(1)).toContainText('Thành tiền: 50.000 đ');
+ }
+ await expect(dialog).not.toContainText('Sản phẩm mua thêm');
+ await expect(dialog).not.toContainText('Đã xuất kho');
+ await expect(dialog.getByText('Người bán sản phẩm:',{exact:false})).toHaveText('Người bán sản phẩm: '+(variant==='missing-seller'?'Chưa ghi nhận':'Nhân viên bán Bình'));
+ await expect(dialog.getByText('Người tạo:',{exact:false})).toHaveText('Người tạo: Preview Owner');
+ await expect(dialog.getByText('Tạo hóa đơn bán sản phẩm',{exact:false})).toBeVisible();
+ if(variant==='note')await expect(dialog.getByRole('heading',{name:'Ghi chú riêng cần giữ'})).toBeVisible();
+ const payments=dialog.getByRole('region',{name:'Phương thức thanh toán'});
+ if(variant==='free')await expect(payments).toContainText('Chưa có khoản thu trực tiếp được ghi nhận.');
+ else await expect(payments.getByRole('listitem')).toHaveText(['Tiền mặt:50.000 đ']);
+ await expect(dialog.locator('.invoice-detail-money > span').filter({hasText:'Tổng thanh toán sau giảm'})).toHaveText('Tổng thanh toán sau giảm'+(variant==='multiple'?'100.000 đ':variant==='free'?'0 đ':'50.000 đ'));
+ await expect(dialog.locator('.invoice-detail-money > span').filter({hasText:'Còn nợ'})).toHaveText('Còn nợ'+(variant==='multiple'?'50.000 đ':'0 đ'));
+ expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ if(variant==='single')await page.screenshot({path:testInfo.outputPath('product-detail.png'),fullPage:true});
+});
+
+test('invoice history translates product creation and retains receipts and payment events',async({page})=>{
+ await page.goto('/invoice-detail?productHistory=1');
+ const dialog=page.getByRole('dialog',{name:'Chi tiết hóa đơn'});
+ await expect(dialog.getByText('Tạo hóa đơn bán sản phẩm',{exact:false})).toBeVisible();
+ await expect(dialog.getByText('Thu tiền hóa đơn · 500.000 đ',{exact:false})).toBeVisible();
+ await expect(dialog.getByText('Thanh toán hóa đơn theo phương thức · 1.000.000 đ',{exact:false})).toBeVisible();
+ await expect(dialog.getByText('Thao tác khác',{exact:false})).toBeVisible();
+ await expect(dialog).not.toContainText('productInvoice');
+ await expect(dialog).not.toContainText('untranslatedInternalEvent');
+ await expect(dialog.getByRole('region',{name:'Phương thức thanh toán'}).getByRole('listitem')).toHaveText([
+  'Chuyển khoản:500.000 đ','Tiền mặt:600.000 đ','Tiền mặt:400.000 đ',
+ ]);
+ await expect(dialog.locator('.invoice-detail-money > span')).toHaveText(['Tạm tính1.500.000 đ','Giảm giá (Không áp dụng)0 đ','Tổng thanh toán sau giảm1.500.000 đ','Đã thanh toán1.500.000 đ','Còn nợ0 đ']);
+});
+
 test('invoice detail keeps per-service staff, separate receipts and totals on desktop and mobile', async ({page}, testInfo) => {
  const errors = [];
  page.on('pageerror', error => errors.push(error.message));
