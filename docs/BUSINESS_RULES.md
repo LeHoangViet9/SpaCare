@@ -1,5 +1,9 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## Nguồn yêu cầu Vercel Preview — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi đăng nhập Preview: giữ kiểm tra nguồn yêu cầu ở backend trước xác thực/ghi dữ liệu; chỉ bổ sung hai origin HTTPS tường minh từ biến hệ thống VERCEL_URL/VERCEL_BRANCH_URL khi VERCEL=1, VERCEL_ENV=preview. Production/local vẫn dùng APP_ORIGIN. Không tin Host, forwarded host, request URL, nguồn thiếu/null hoặc wildcard Vercel. Không đổi quyền, trạng thái active, phạm vi spa, session hoặc nghiệp vụ tài chính; không sửa dữ liệu thật để kiểm tra.
+
 ## BR-PRODUCT-COMMISSION-001 — 29/11/2026
 
 CONFIRMED: hoa hồng bán mọi sản phẩm = 5% phần thực thu cho sản phẩm, cộng dồn và floor VNĐ; thu lại/retry không ghi trùng. Người bán là OWNER/STAFF đang thực hiện bán từ phiên đã kiểm active/cashier/cùng spa ở backend, không phải người thu nợ sau đó, tư vấn khách hoặc KTV. Tên người hưởng/sản phẩm giữ snapshot. Bao phủ sellProduct, productInvoice, additionalProducts và checkout được hỗ trợ. Tổng bán hàng/lương STAFF/báo cáo gồm PRODUCT_SALE, phân biệt nhãn Bán sản phẩm · 5% với Bán gói. Không hồi tố hoặc sửa lương APPROVED/PAID; giữ quyền và cơ chế ledger điều chỉnh hiện hành.

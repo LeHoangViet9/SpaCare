@@ -1,5 +1,9 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Kiểm tra nguồn cho Preview — 29/11/2026
+
+PROPOSED kỹ thuật: helper request-origin.ts tách quyết định thuần khỏi auth.ts. Allowlist lấy từ cấu hình server, gồm APP_ORIGIN và chỉ trong Vercel Preview mới thêm VERCEL_URL/VERCEL_BRANCH_URL chính xác. Production giữ APP_ORIGIN; không suy nguồn tin cậy từ header/request URL hoặc wildcard. Cấu hình lỗi/missing/null origin bị chặn 403. Kiểm thử bao phủ URL deployment/nhánh, host giả, protocol/port, môi trường Production/local và login handler với payload không hợp lệ trước bước DB. Không thay session, quyền hay dữ liệu.
+
 ## Hoa hồng sản phẩm — 29/11/2026
 
 PROPOSED kỹ thuật theo BR-PRODUCT-COMMISSION-001 CONFIRMED: dùng SaleCommission.category=PRODUCT_SALE và productItems riêng, tái sử dụng cơ chế payroll/settlement/ledger bù; không tạo tham chiếu serviceId giả. Các dòng hoa hồng hiện tên sản phẩm snapshot và nhãn “Bán sản phẩm · 5%”; dòng gói giữ nhãn riêng. Tổng trên Hoa hồng, Lương và Báo cáo đổi tên thành Hoa hồng bán hàng; bảng kê PDF tách dịch vụ/bán hàng và phân biệt loại ở chi tiết. Tổng không cộng sản phẩm thêm lần nữa vào thực nhận.

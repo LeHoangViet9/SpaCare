@@ -40,3 +40,13 @@ assert.equal((await POST(request({ email: 'test@example.invalid', password: 'inv
 const unavailable = await POST(request({ email: 'test@example.invalid', password: 'invalid' }));
 assert.equal(unavailable.status, 503);
 assert.equal((await unavailable.json()).code, 'DB_CONFIG_MISSING');
+// Real login handler must get past Origin on this deployment/branch before
+// validating input, even if APP_ORIGIN points at the production site.
+process.env.VERCEL='1';process.env.VERCEL_ENV='preview';
+process.env.VERCEL_URL='spa-preview-team.vercel.app';
+process.env.VERCEL_BRANCH_URL='spa-git-feature-team.vercel.app';
+for(const host of [process.env.VERCEL_URL,process.env.VERCEL_BRANCH_URL])
+  assert.equal((await POST(request({email:'invalid',password:''},'https://'+host))).status,400);
+assert.equal((await POST(request({email:'invalid',password:''},'https://other-project.vercel.app'))).status,403);
+process.env.VERCEL_ENV='production';
+assert.equal((await POST(request({email:'invalid',password:''},'https://'+process.env.VERCEL_URL))).status,403);

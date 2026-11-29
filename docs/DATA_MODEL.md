@@ -1,5 +1,9 @@
 # SpaCare — Mô hình dữ liệu
 
+## Sửa origin cho Preview — 29/11/2026
+
+PROPOSED kỹ thuật: allowlist nguồn yêu cầu lấy từ cấu hình server/Vercel Preview, không lưu trong DB. Không đổi schema/index/session, không backfill hay migration. Chi tiết contract tại API → Origin trên Vercel Preview.
+
 ## Snapshot hoa hồng sản phẩm — 29/11/2026
 
 PROPOSED kỹ thuật cho BR-PRODUCT-COMMISSION-001 CONFIRMED: Invoice thêm productSellerId/productSellerName, productCommissionVersion=1 và productCommissionAccrued. Chỉ khởi tạo khi bán mới qua sellProduct/addProducts; không backfill. Product snapshots dùng productItems hoặc các field productId/productName/productUnit/quantity/unitPrice đã có cho bán đơn.

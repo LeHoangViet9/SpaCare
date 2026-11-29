@@ -1,5 +1,11 @@
 # API nội bộ
 
+## Origin trên Vercel Preview — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi 403 tại checkOrigin: mọi route đang gọi checkOrigin (đăng nhập/đăng ký/đăng xuất, operations, đặt lịch theo slug, thông báo, upload ảnh) tiếp tục yêu cầu Origin tường minh. Chấp nhận origin chuẩn hóa từ APP_ORIGIN. Riêng khi server có VERCEL=1 và VERCEL_ENV=preview, thêm đúng https://VERCEL_URL và https://VERCEL_BRANCH_URL do Vercel cấp. Hai biến chứa hostname không có giao thức, port, path, credentials hoặc wildcard. Không dùng Host/X-Forwarded-Host/request.url, không tin mọi *.vercel.app. Thiếu Origin, Origin=null, nguồn khác hoặc cấu hình không hợp lệ trả 403 thay vì 500.
+
+Production/local không mở rộng sang URL Vercel, giữ APP_ORIGIN. Preview dùng custom domain ngoài hai hostname hệ thống vẫn cần APP_ORIGIN đúng domain đó. Thay đổi này ưu tiên hơn mô tả cũ chỉ có một APP_ORIGIN khi chạy Preview; không thay payload, quyền, session, DB/schema hoặc nghiệp vụ tiền. Không sửa biến môi trường Production hoặc truy cập dữ liệu khách để thử đăng nhập.
+
 ## Hoa hồng sản phẩm — 29/11/2026
 
 PROPOSED contract thực hiện BR-PRODUCT-COMMISSION-001: không thêm field tỷ lệ/người hưởng từ client. sellProduct/productInvoice, serviceInvoice.additionalProducts, invoice.additionalProducts khi dùng gói và checkout hiện có tự snapshot người bán từ tài khoản active cùng spa của transaction. payment/splitPayment/allocate và thao tác đảo đồng bộ ledger PRODUCT_SALE theo thực thu cộng dồn; không thêm lineAllocations hoặc sửa paid theo dòng.
