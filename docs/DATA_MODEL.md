@@ -1,5 +1,13 @@
 # SpaCare — Mô hình dữ liệu
 
+## Snapshot hoa hồng sản phẩm — 29/11/2026
+
+PROPOSED kỹ thuật cho BR-PRODUCT-COMMISSION-001 CONFIRMED: Invoice thêm productSellerId/productSellerName, productCommissionVersion=1 và productCommissionAccrued. Chỉ khởi tạo khi bán mới qua sellProduct/addProducts; không backfill. Product snapshots dùng productItems hoặc các field productId/productName/productUnit/quantity/unitPrice đã có cho bán đơn.
+
+SaleCommission.category mở rộng PRODUCT_SALE (mặc định PACKAGE_SALE giữ nguyên). serviceId vẫn bắt buộc với bán gói, được bỏ với PRODUCT_SALE. Thêm productItems[] {productId,name,unit,quantity,unitPrice,total}, productReceived (thực thu sản phẩm cộng dồn tại bút toán), rate=5, adjustmentId?, originalLedgerIds?. staffId/staffName là snapshot người bán, không tra tên danh mục để thay lịch sử. sourceType PRODUCT_PAYMENT/PRODUCT_ALLOCATION/PRODUCT_REVERSE_PAYMENT/PRODUCT_REVERSE_ALLOCATION hoặc PRODUCT_INVOICE_ADJUSTMENT; sourceId trỏ nguồn/thao tác điều chỉnh. amount hỗ trợ âm; unique (spaId,sourceType,sourceId) hiện có chống trùng và không đổi index/collection.
+
+Payroll.saleCommissionIds và saleCommissionTotal hiện có bao gồm cả bán sản phẩm và bán gói; không thêm danh sách ID song song, không thay snapshot APPROVED/PAID. Các truy vấn ledger, audit, preview và báo cáo tiếp tục cùng spaId. Không chạy setup/migration vào database vận hành.
+
 ## Phiên bản URL chỉ để đọc — 27/11/2026
 
 PROPOSED kỹ thuật: `/api/product-images/v2/{id}` là đường hiển thị nội bộ, không phải giá trị mới của Product.imageUrl hoặc kết quả upload. ProductImagePicker vẫn gửi tham chiếu gốc `/api/product-images/{id}` để backend kiểm sở hữu như trước. Không đổi schema/index, không ghi lại URL, tạo bản sao hoặc xóa file. Header cache và quy trình purge không làm thay đổi dữ liệu GridFS. Xem `PRODUCT_IMAGE_CACHE.md`.

@@ -1,5 +1,11 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PRODUCT-COMMISSION-001 — 29/11/2026
+
+CONFIRMED: hoa hồng bán mọi sản phẩm = 5% phần thực thu cho sản phẩm, cộng dồn và floor VNĐ; thu lại/retry không ghi trùng. Người bán là OWNER/STAFF đang thực hiện bán từ phiên đã kiểm active/cashier/cùng spa ở backend, không phải người thu nợ sau đó, tư vấn khách hoặc KTV. Tên người hưởng/sản phẩm giữ snapshot. Bao phủ sellProduct, productInvoice, additionalProducts và checkout được hỗ trợ. Tổng bán hàng/lương STAFF/báo cáo gồm PRODUCT_SALE, phân biệt nhãn Bán sản phẩm · 5% với Bán gói. Không hồi tố hoặc sửa lương APPROVED/PAID; giữ quyền và cơ chế ledger điều chỉnh hiện hành.
+
+PROPOSED kỹ thuật đang áp dụng: phân bổ thực thu cộng dồn theo tỷ trọng tổng giá trị dòng sản phẩm trên tổng giá trị mọi dòng, trước giảm giá; giảm giá chung được chia cùng tỷ trọng. BigInt bảo toàn VNĐ khi nhân/chia; target=floor(floor(netPaid × productGross / allGross)/20), ledger chỉ ghi target − accrued. Hóa đơn mới vừa sản phẩm vừa gói áp cùng tỷ trọng cho phần gói, quỹ gói vẫn 5%/chia đều hiện hành; không lấy tiền sản phẩm tính thêm bán gói. Không đổi hóa đơn thiếu productCommissionVersion=1. Bút toán đảo/điều chỉnh âm chuyển vào kỳ lương đầu tiên chưa chốt; nháp cần cập nhật. Hoàn adjustmentCredit sau giảm nghĩa vụ không trừ hoa hồng lần hai. Giới hạn và ví dụ tại [PRODUCT_COMMISSION.md](PRODUCT_COMMISSION.md).
+
 ## BR-PRODUCT-IMAGE-ACCESS-001 — Quyền đọc ảnh công khai và nội bộ (27/11/2026)
 
 CONFIRMED theo yêu cầu mới nhất: ảnh công khai phải gắn với Product.active=true trong spa có slug hợp lệ, active=true, publicEnabled=true. Server lấy imageUrl từ đúng sản phẩm rồi kiểm ảnh thuộc cùng spa. Đổi spaId/productId/image ID hoặc dùng URL tuyệt đối không mở quyền đọc ảnh spa khác. Phiên nội bộ không bỏ qua các điều kiện của route công khai. OWNER/STAFF đang hoạt động tiếp tục đọc ảnh cùng spa qua route nội bộ, không phụ thuộc trạng thái công khai hoặc đã gắn ảnh vào sản phẩm. CUSTOMER không được dùng route ảnh nội bộ. Quy tắc này thay đề xuất cũ “ảnh sản phẩm là ảnh công khai” không gắn trạng thái sản phẩm.

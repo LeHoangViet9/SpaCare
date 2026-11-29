@@ -1,4 +1,5 @@
 import {invoiceAdjustmentIntegration} from './invoice-adjustment-integration';
+import {productCommissionIntegration} from './product-commission-integration';
 import {invoiceContentIntegration} from './invoice-content-integration';
 import {invoiceVoidReceiptsIntegration} from './invoice-void-receipts-integration';
 import {receiptCreationIntegration} from './receipt-creation-integration';
@@ -159,6 +160,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       assert.equal((await Audit.findOne({spaId,action:'updateCustomerTreatment',targetId:plan._id}))!.details.after.remaining,5);
       assert.equal(result.id,String(plan._id));
     });
+    await t.test('product commissions: mixed allocations, payroll and exports',()=>productCommissionIntegration(extraSpaIds));
     await t.test('financial correction and void preserve real payments, used rights and settled payroll snapshots',test=>invoiceAdjustmentIntegration(extraSpaIds,test));
     await t.test('repeated service occurrences keep separate identities/commissions and invoice-level payments',async()=>{
       const spa=await Spa.create({name:'Repeated service integration'});extraSpaIds.push(spa._id);
@@ -808,7 +810,8 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await call('payment',receipt,receiptKey);await call('payment',receipt,receiptKey);
       assert.equal((await Invoice.findById(combined!._id))!.paid,1300000);
       assert.equal(await Payment.countDocuments({spaId,invoiceId:combined!._id}),1);
-      assert.equal((await SaleCommission.find({spaId,invoiceId:combined!._id})).reduce((sum,row)=>sum+row.amount,0),65000);
+      assert.equal((await SaleCommission.find({spaId,invoiceId:combined!._id,category:'PACKAGE_SALE'})).reduce((sum,row)=>sum+row.amount,0),55960);
+      assert.equal((await SaleCommission.find({spaId,invoiceId:combined!._id,category:'PRODUCT_SALE'})).reduce((sum,row)=>sum+row.amount,0),9039);
       assert.equal((await Product.findById(p1._id))!.stock,3);assert.equal((await Product.findById(p2._id))!.stock,5);
       assert.equal(await Treatment.countDocuments({spaId,invoiceId:{$in:result.invoiceIds}}),2);
       assert.equal(await StockMovement.countDocuments({spaId,checkoutInvoiceId:result.invoiceIds![0]}),2);

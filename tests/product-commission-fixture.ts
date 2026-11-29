@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
+import {randomUUID} from 'node:crypto';
+import {operate} from '../src/lib/operations';
+import {allModels, Invoice, InvoiceAdjustment, User, Control, Customer, CashEntry, Payment, Deposit, Allocation, CashCard, CashCardUse, Treatment, Commission, InvoiceLineCommission, SaleCommission, SharedSaleCommission, Payroll, Service, Product, StockMovement, Day, Audit, Idempotency} from '../src/lib/models';
+import {spaDay} from '../src/lib/rules';
+import {cashFlowNet} from '../src/lib/cash-flow';
+import {PackageTemplate} from '../src/lib/models';
+const id=()=>String(new mongoose.Types.ObjectId()),spaId=id(),owner=id(),customer=id(),service=id(),tech=id();
+const actor={id:owner,spaId,name:'Owner',role:'OWNER' as const,cashier:false};
+const clone=(v:any)=>JSON.parse(JSON.stringify(v));let state:Record<string,any[]>={};let tick=Date.now(),fail='';
+function match(row:any,f:any):boolean{return Object.entries(f).every(([key,value]:any)=>{
+  if(key==='$or')return value.some((p:any)=>match(row,p));if(key==='$and')return value.every((p:any)=>match(row,p));
+  const actual=row[key];if(value&&typeof value==='object'&&!(value instanceof mongoose.Types.ObjectId)&&!(value instanceof Date))return Object.entries(value).every(([op,v]:any)=>{
+    if(op==='$exists')return (actual!==undefined)===v;if(op==='$in')return v.some((n:any)=>String(n)===String(actual));if(op==='$ne')return String(actual)!==String(v);
+    if(op==='$gte')return new Date(actual)>=new Date(v);if(op==='$lt')return new Date(actual)<new Date(v);throw Error('Unhandled filter '+op);
+  });return String(actual)===String(value);
+});}
+function doc(name:string,row:any):any{
+  if(!row)return null;const result={...clone(row)};
+  for(const field of ['createdAt','updatedAt','earnedAt','performedAt'])if(result[field])result[field]=new Date(result[field]);
+  return Object.assign(result,{toObject(this:any){const {save,toObject,...value}=this;return clone(value);},async save(this:any,options:any){assert.ok(options.session);this.updatedAt=new Date(++tick);state[name][state[name].findIndex(r=>String(r._id)===String(this._id))]=this.toObject();}});
+}
+function query(value:any):any{return {select(){return this;},sort(){return this;},session(){return this;},lean:async()=>clone(value),then:(resolve:any,reject:any)=>Promise.resolve(value).then(resolve,reject)};}
+for(const model of allModels){
+ const name=model.modelName;state[name]=[];
+ (model as any).find=(f:any)=>query(state[name].filter(r=>match(r,f)).map(r=>doc(name,r)));
+ (model as any).findOne=(f:any)=>query(doc(name,state[name].find(r=>match(r,f))));
+ (model as any).exists=(f:any)=>query(state[name].find(r=>match(r,f))||null);
+ (model as any).findOneAndUpdate=(f:any,u:any)=>{const row=state[name].find(r=>match(r,f));if(row)for(const [key,value]of Object.entries(u.$inc||{}))row[key]=(row[key]||0)+Number(value);return query(doc(name,row));};
+ (model as any).updateMany=async(f:any,u:any,options:any)=>{assert.ok(options.session);for(const row of state[name].filter(r=>match(r,f)))Object.assign(row,u.$set);};
+ (model as any).updateOne=async(f:any,u:any,options:any)=>{assert.ok(options.session);if(name==='Invoice'&&u.$set?.createdAt)assert.ok(options.overwriteImmutable);const row=state[name].find(r=>match(r,f));assert.ok(row);Object.assign(row,clone(u.$set));};
+ (model as any).create=async(rows:any[],options:any)=>{assert.ok(options.session);if(fail===name)throw Error('INJECTED_'+name);const result=[];for(const values of rows){const v=new model({...values,createdAt:new Date(++tick),updatedAt:new Date(tick)});await v.validate();const row=clone(v.toObject());state[name].push(row);result.push(doc(name,row));}return result;};
+}
+(mongoose as any).connect=()=>assert.fail('No database allowed in model doubles');(mongoose.connection as any).readyState=1;
+process.env.MONGODB_URI='mongodb://127.0.0.1:1/spacare_test';
+let queue=Promise.resolve();(mongoose.connection as any).transaction=(fn:any)=>{const result=queue.then(async()=>{const before=clone(state);try{return await fn({fixture:true});}catch(e){state=before;throw e;}});queue=result.catch(()=>{});return result;};
+const add=(model:any,fields:any)=>{const row={_id:id(),spaId,createdAt:new Date(++tick).toISOString(),updatedAt:new Date(tick).toISOString(),...fields};state[model.modelName].push(row);return row;};
+add(Control,{revision:0});add(User,{_id:owner,name:'Owner',role:'OWNER',active:true});add(User,{_id:tech,name:'Technician',role:'STAFF',active:true,cashier:true});
+add(Customer,{_id:customer,name:'Customer'});add(Service,{_id:service,name:'Service',active:true});add(Day,{day:spaDay(),status:'OPEN'});
+const current=(bill:any)=>state.Invoice.find(r=>r._id===bill._id);
+const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+function sale(){const bill=add(Invoice,{customerId:customer,serviceId:service,kind:'SERVICE',description:'Original',total:1000000,paid:1000000,status:'PAID',refunded:0});const entry=add(CashEntry,{customerId:customer,amount:1000000,day:spaDay(),method:'CASH',direction:'IN',kind:'PAYMENT',reversed:false});const payment=add(Payment,{invoiceId:bill._id,amount:1000000,receiptId:entry._id,reversed:false});return {bill,entry,payment};}
+const payload=(bill:any,mode='CORRECT',total=600000)=>({id:bill._id,expectedUpdatedAt:current(bill).updatedAt,mode,total,reason:'Owner reason',stockHandling:'KEEP_OUT',entitlementHandling:'KEEP',giftHandling:'KEEP'});
+const commit=async(data:any,key=randomUUID())=>{const preview=await call('previewInvoiceAdjustment',data);return {preview,data:{...data,confirmed:true,expectedPreview:preview.previewToken},key};};
+const product=add(Product,{name:'Original product',sku:'P',unit:'bottle',stock:100,price:1000,active:true});
+const ledger=(invoiceId:string)=>state.SaleCommission.filter(r=>r.invoiceId===invoiceId&&r.category==='PRODUCT_SALE');
+const total=(invoiceId:string)=>ledger(invoiceId).reduce((n,r)=>n+r.amount,0);
+const staffCall=(action:string,data:any,key=randomUUID())=>operate({...actor,id:tech,role:'STAFF',cashier:true},action,data,key);
+const sellKey=randomUUID();
+const sold=await staffCall('sellProduct',{customerId:customer,productId:product._id,quantity:1},sellKey);
+assert.deepEqual(await staffCall('sellProduct',{customerId:customer,productId:product._id,quantity:1},sellKey),sold);
+const bill=current({_id:sold.id});
+assert.equal(bill.productSellerId,tech);assert.equal(bill.productSellerName,'Technician');assert.equal(total(sold.id),0);
+const payment={invoiceId:sold.id,amount:19,method:'CASH',receivedConfirmation:true};
+await call('payment',payment);assert.equal(total(sold.id),0);
+const payKey=randomUUID(),next={...payment,amount:1};
+await call('payment',next,payKey);await call('payment',next,payKey);
+assert.equal(total(sold.id),1);assert.equal(ledger(sold.id)[0].staffId,tech);
+assert.equal(ledger(sold.id)[0].serviceId,undefined);
+state.Product.find(r=>r._id===product._id).name='Renamed product';
+state.User.find(r=>r._id===tech).name='Renamed staff';
+await call('payment',{...payment,amount:980});assert.equal(total(sold.id),50);
+assert.ok(ledger(sold.id).every(r=>r.staffName==='Technician'&&r.productItems[0].name==='Original product'));
+const paid=state.Payment.find(r=>r.invoiceId===sold.id&&r.amount===980);
+const reversalKey=randomUUID();await call('reverseCash',{id:paid.receiptId,reason:'Mistake'},reversalKey);
+await call('reverseCash',{id:paid.receiptId,reason:'Mistake'},reversalKey);assert.equal(total(sold.id),1);
+const old=add(Invoice,{kind:'PRODUCT',customerId:customer,productId:product._id,quantity:1,unitPrice:1000,total:1000,paid:0,status:'OPEN'});
+await call('payment',{...payment,invoiceId:old._id,amount:1000});assert.equal(total(old._id),0);
+const secondProduct=add(Product,{name:'Second product',sku:'P2',unit:'bottle',stock:100,price:1000,active:true});
+const multi=await call('productInvoice',{customerId:customer,items:[{productId:product._id,quantity:1,unitPrice:1000},{productId:secondProduct._id,quantity:1,unitPrice:1000}],discount:{type:'PERCENT',value:10},payments:[{amount:1800,method:'CASH',receivedConfirmation:true,receivedOn:spaDay()}]});
+assert.equal(total(multi.id),90);
+assert.equal(ledger(multi.id)[0].productItems.length,2);
+// Service commission stays fixed; only 1/4 of these receipts belongs to products.
+const mixed=await call('serviceInvoice',{customerId:customer,items:[{serviceId:service,total:3000,performerId:tech}],additionalProducts:[{productId:product._id,quantity:1,unitPrice:1000}]});
+await call('payment',{...payment,invoiceId:mixed.id,amount:2000});assert.equal(total(mixed.id),25);
+const rollback=clone(state);fail='SaleCommission';await assert.rejects(call('payment',{...payment,invoiceId:mixed.id,amount:2000}),/INJECTED_SaleCommission/);fail='';assert.deepEqual(state,rollback);
+await call('payment',{...payment,invoiceId:mixed.id,amount:2000});assert.equal(total(mixed.id),50);
+// Cross-spa source and inactive account must fail before a ledger write.
+await assert.rejects(call('sellProduct',{customerId:customer,productId:add(Product,{spaId:id(),name:'Foreign',stock:1,price:100,active:true})._id,quantity:1}),(e:any)=>e.status===404);
+state.User.find(r=>r._id===tech).active=false;
+await assert.rejects(staffCall('sellProduct',{customerId:customer,productId:product._id,quantity:1}),(e:any)=>e.status===401);
+state.User.find(r=>r._id===tech).active=true;
+// Approved payroll is immutable; compensation uses the next available month.
+const payroll=add(Payroll,{staffId:tech,month:spaDay().slice(0,7),status:'PAID',saleCommissionIds:ledger(sold.id).map(r=>r._id),total:50});
+const payrollSnapshot=clone(payroll);
+let req=await commit(payload(current({_id:sold.id}),'CORRECT',10));
+assert.equal(req.preview.reconciliation.commissionChanges[0].category,'PRODUCT_SALE');
+const beforeFail=clone(state);fail='Audit';await assert.rejects(call('applyInvoiceAdjustment',req.data,req.key),/INJECTED_Audit/);fail='';assert.deepEqual(state,beforeFail);
+await call('applyInvoiceAdjustment',req.data,req.key);await call('applyInvoiceAdjustment',req.data,req.key);assert.equal(total(sold.id),0);
+assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
+assert.ok(ledger(sold.id).filter(r=>r.sourceType==='PRODUCT_INVOICE_ADJUSTMENT').every(r=>spaDay(new Date(r.earnedAt)).slice(0,7)>payroll.month));
+// Refund of the excess credit does not subtract commission a second time.
+await call('refundInvoiceAdjustment',{id:sold.id,expectedUpdatedAt:current({_id:sold.id}).updatedAt,amount:10,method:'CASH',reason:'Real refund',receivedConfirmation:true});assert.equal(total(sold.id),0);
+req=await commit(payload(current({_id:multi.id}),'VOID',0));await call('applyInvoiceAdjustment',req.data,req.key);assert.equal(total(multi.id),0);
+const productVoid=state.InvoiceAdjustment.find(r=>r.invoiceId===multi.id);
+assert.ok(productVoid.reconciliation.commissionChanges.some((r:any)=>r.category==='PRODUCT_SALE'&&r.delta===-90));
+// Deposits only earn when allocated; reversing and reapplying does not duplicate.
+const deposit=await call('deposit',{customerId:customer,amount:100,method:'CASH',receivedConfirmation:true});
+const depositSale=await call('sellProduct',{customerId:customer,productId:product._id,quantity:1});
+const allocation=await call('allocate',{depositId:deposit.id,invoiceId:depositSale.id,amount:100,reason:'Apply deposit'});
+assert.equal(total(depositSale.id),5);
+await call('reverseAllocation',{id:allocation.id,reason:'Incorrect allocation'});assert.equal(total(depositSale.id),0);
+await call('allocate',{depositId:deposit.id,invoiceId:depositSale.id,amount:100,reason:'Apply deposit again'});assert.equal(total(depositSale.id),5);
+// Editing quantities/price recomputes the product basis without changing seller.
+const editBill=current({_id:depositSale.id});
+req=await commit({...payload(editBill,'CORRECT',50),content:{productItems:[{key:'product-0',sourceIndex:0,productId:product._id,quantity:1,unitPrice:50}]}});
+await call('applyInvoiceAdjustment',req.data);assert.equal(total(depositSale.id),2);
+assert.equal(current({_id:depositSale.id}).productSellerId,owner);
+// Exercise the existing mixed checkout path, including both ledgers sharing a source.
+(Treatment.collection as any).indexes=async()=>[{name:'lookup',key:{spaId:1,invoiceId:1}}];
+const template=add(PackageTemplate,{name:'Package',serviceId:service,price:600,totalSessions:3,packageType:'SESSIONS',active:true});
+const checkout=await call('checkout',{customerId:customer,actions:[
+  {action:'productInvoice',data:{items:[{productId:product._id,quantity:1,unitPrice:400}]}},
+  {action:'sellPackage',data:{templateId:template._id}},
+],payments:[{amount:1000,method:'CASH',receivedConfirmation:true,receivedOn:spaDay()}]});
+assert.equal(checkout.invoiceIds.length,1);assert.equal(total(checkout.id),20);
+const packageTotal=()=>[...state.SaleCommission,...state.SharedSaleCommission].filter(r=>r.invoiceId===checkout.id&&r.category==='PACKAGE_SALE').reduce((n,r)=>n+r.amount,0);
+assert.equal(packageTotal(),30);
+await call('refundPackage',{invoiceId:checkout.id,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Confirmed actual refund'});
+assert.equal(total(checkout.id),18);assert.equal(packageTotal(),27);
+req=await commit(payload(current({_id:checkout.id}),'VOID',0));
+await call('applyInvoiceAdjustment',req.data);assert.equal(total(checkout.id),0);assert.equal(packageTotal(),0);

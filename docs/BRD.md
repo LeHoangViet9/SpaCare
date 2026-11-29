@@ -1,5 +1,11 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Hoa hồng bán sản phẩm — 29/11/2026 (ưu tiên mới nhất)
+
+CONFIRMED theo yêu cầu người dùng: tất cả sản phẩm hưởng cố định 5% trên phần thực thu, cộng dồn/làm tròn xuống VNĐ và chống ghi trùng. Người hưởng là nhân sự trực tiếp tạo giao dịch bán, lấy từ phiên/backend; lưu snapshot tên nhân sự và sản phẩm. Bao phủ bán một/nhiều sản phẩm và sản phẩm trên hóa đơn hỗn hợp; không tính vào phần dịch vụ/gói hoặc cộng trùng với bán gói. Hoa hồng tham gia danh sách, tổng bán hàng, lương STAFF và xuất báo cáo. Không hồi tố hóa đơn cũ, không sửa lương đã duyệt/chi. Quy tắc thực hiện dịch vụ và quỹ bán gói 5% giữ nguyên; phạm vi cũ chỉ có hoa hồng bán gói được mở rộng bởi yêu cầu này.
+
+PROPOSED kỹ thuật: thu tiền cấp hóa đơn được chia theo tỷ trọng giá trị dòng trước giảm giá; ledger SaleCommission mở rộng PRODUCT_SALE với snapshot productItems riêng, không dùng productId làm serviceId. Chi tiết công thức, điều chỉnh và giới hạn tại [PRODUCT_COMMISSION.md](PRODUCT_COMMISSION.md). Chỉ làm nhánh feature/invoice-replacement cho Vercel Preview, không main/Production và không chạy migration/backfill dữ liệu vận hành.
+
 ## Quyền đọc ảnh sản phẩm theo spa công khai — 27/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED theo yêu cầu người dùng: khách chỉ đọc ảnh của sản phẩm đang công khai thuộc spa hợp lệ từ slug; không cấp quyền bằng image ID, spaId/productId hoặc URL client tự gửi. Đọc nội bộ tiếp tục theo phiên nhân sự đang hoạt động/cùng spa, gồm ảnh vừa upload chưa lưu sản phẩm và ảnh của sản phẩm đã ngừng. Không sửa dữ liệu thật, deploy, commit hoặc push trong công việc này. Yêu cầu này thay thiết kế cũ cho mọi ảnh GridFS đọc công khai chỉ bằng ID.

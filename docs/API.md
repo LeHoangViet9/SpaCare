@@ -1,5 +1,13 @@
 # API nội bộ
 
+## Hoa hồng sản phẩm — 29/11/2026
+
+PROPOSED contract thực hiện BR-PRODUCT-COMMISSION-001: không thêm field tỷ lệ/người hưởng từ client. sellProduct/productInvoice, serviceInvoice.additionalProducts, invoice.additionalProducts khi dùng gói và checkout hiện có tự snapshot người bán từ tài khoản active cùng spa của transaction. payment/splitPayment/allocate và thao tác đảo đồng bộ ledger PRODUCT_SALE theo thực thu cộng dồn; không thêm lineAllocations hoặc sửa paid theo dòng.
+
+GET payroll view=commission trả category=PRODUCT_SALE, productItems[] snapshot, staffName, rate=5, productReceived và amount (có thể âm). summary.saleCommission là tổng bán gói + sản phẩm; summary.packageCommission/productCommission là từng phần. Salary dùng saleCommissionTotal/saleCommissionIds hiện có. STAFF chỉ đọc của mình, OWNER trong spa; OWNER hưởng hoa hồng khi bán nhưng không tham gia lương. Export hoa hồng và báo cáo nhân viên/CSV bao gồm sản phẩm trong tổng bán hàng, chi tiết bảng kê có nhãn riêng.
+
+previewInvoiceAdjustment/applyInvoiceAdjustment hiện có thêm commissionChanges.category=PRODUCT_SALE với snapshot sản phẩm/IDs nguồn khi cần bù. VOID đưa target về 0; CORRECT đối chiếu số tiền/phần sản phẩm sau sửa, ledger bù vào kỳ chưa chốt, nháp cần cập nhật. refundInvoiceAdjustment chỉ hoàn credit đã loại khỏi cơ sở hoa hồng, không trừ lần hai. Giữ giới hạn hiện có cho hóa đơn hỗn hợp có gói khi sửa tiền/nội dung; không tạo API hoàn sản phẩm riêng. Transaction/Control/idempotency/audit, active account và spa scope giữ nguyên.
+
 ## Cache ảnh và URL nội bộ v2 — 27/11/2026 (ưu tiên mới nhất)
 
 PROPOSED kỹ thuật theo yêu cầu rà soát cache: `GET /api/product-images/v2/{id}` dùng đúng handler/quyền của route nội bộ cũ. UI thumbnail/preview chỉ đổi URL src sang v2, không đổi URL lưu/upload hoặc dữ liệu. Hai route nội bộ và route public theo slug đều trả Cache-Control private/no-store/max-age=0 và hai header CDN-Cache-Control/Vercel-CDN-Cache-Control no-store trên thành công/lỗi. Không dùng cache validator để bỏ qua quyền. Xem `PRODUCT_IMAGE_CACHE.md` để phân biệt cache browser/CDN, quy trình purge riêng và chẩn đoán DOCKER_CLI. Chưa deploy/purge; ảnh đã tải không thể thu hồi.

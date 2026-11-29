@@ -83,5 +83,5 @@ export async function readPayroll(user: Actor, q: ReturnType<typeof payrollQuery
       const {commissionIds,invoiceLineCommissionIds,saleCommissionIds,sharedSaleCommissionIds,...visible}=r;
       return {...visible,...(q.view==='commission' ? {inDraft,payrollMonth:settled?.month,payrollStatus:settled?.status} : {})};
     }),
-    page, total, summary: { commission:summary.reduce((n,r)=>n+r.amount,0), serviceCommission:summary.find(r=>r._id==='SERVICE')?.amount || 0, saleCommission:summary.find(r=>r._id==='PACKAGE_SALE')?.amount || 0, sessions:summary.find(r=>r._id==='SERVICE')?.count || 0, unsettled: unsettled[0]?.amount || 0, unsettledCount: unsettled[0]?.count || 0 } };
+    page, total, summary: { commission:summary.reduce((n,r)=>n+r.amount,0), serviceCommission:summary.find(r=>r._id==='SERVICE')?.amount || 0, saleCommission:summary.filter(r=>['PACKAGE_SALE','PRODUCT_SALE'].includes(r._id)).reduce((n,r)=>n+r.amount,0), productCommission:summary.find(r=>r._id==='PRODUCT_SALE')?.amount || 0, packageCommission:summary.find(r=>r._id==='PACKAGE_SALE')?.amount || 0, sessions:summary.find(r=>r._id==='SERVICE')?.count || 0, unsettled: unsettled[0]?.amount || 0, unsettledCount: unsettled[0]?.count || 0 } };
 }

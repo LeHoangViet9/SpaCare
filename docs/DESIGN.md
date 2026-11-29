@@ -1,5 +1,11 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Hoa hồng sản phẩm — 29/11/2026
+
+PROPOSED kỹ thuật theo BR-PRODUCT-COMMISSION-001 CONFIRMED: dùng SaleCommission.category=PRODUCT_SALE và productItems riêng, tái sử dụng cơ chế payroll/settlement/ledger bù; không tạo tham chiếu serviceId giả. Các dòng hoa hồng hiện tên sản phẩm snapshot và nhãn “Bán sản phẩm · 5%”; dòng gói giữ nhãn riêng. Tổng trên Hoa hồng, Lương và Báo cáo đổi tên thành Hoa hồng bán hàng; bảng kê PDF tách dịch vụ/bán hàng và phân biệt loại ở chi tiết. Tổng không cộng sản phẩm thêm lần nữa vào thực nhận.
+
+Phân bổ thực thu theo tỷ trọng giá trị dòng, tính delta trên tổng cộng dồn. Hóa đơn hỗn hợp mới có sản phẩm dùng phần tiền riêng cho gói/sản phẩm, không thay công thức 5% gói hoặc hoa hồng dịch vụ cố định. Chi tiết kỹ thuật và giới hạn tại [PRODUCT_COMMISSION.md](PRODUCT_COMMISSION.md).
+
 ## Cache ảnh và namespace nội bộ mới — 27/11/2026
 
 PROPOSED kỹ thuật: product-image-cache áp cùng header no-store cho browser/CDN, kể cả lỗi; route force-dynamic. InternalProductImageUrl dựng `/api/product-images/v2/{id}` từ tham chiếu tương đối khi render thumbnail/preview để tránh cache key immutable cũ, giữ hidden input/database URL gốc. Route v2 dùng chính GET nội bộ, không thay quyền. Public URL theo slug giữ nguyên và không cache. Không thay service worker, không tự purge production, không sửa Docker toàn máy. Chi tiết cache key, purge và giới hạn thu hồi trong `PRODUCT_IMAGE_CACHE.md`.
