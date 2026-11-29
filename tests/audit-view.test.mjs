@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
-const {auditLines,auditActions}=await tsImport('../src/lib/audit-view.ts',import.meta.url);
+const {auditLines,auditActions,auditActionLabel}=await tsImport('../src/lib/audit-view.ts',import.meta.url);
+
+test('event labels translate product invoices, preserve existing labels and never expose unknown codes',()=>{
+  assert.equal(auditActionLabel('productInvoice'),'Tạo hóa đơn bán sản phẩm');
+  for(const [action,label] of Object.entries(auditActions))assert.equal(auditActionLabel(action),label);
+  for(const action of ['untranslatedInternalEvent','','toString','constructor','__proto__'])
+    assert.equal(auditActionLabel(action),'Thao tác khác');
+});
 
 test('audit formats money, customer references and payment method', () => {
   const lines = auditLines({ amount: 500000, method: 'BANK_TRANSFER', customerId: 'abc123456', reason: 'Thu lần hai' }, { customers: [{ _id: 'abc123456', name: 'Ngọc Anh' }] });
