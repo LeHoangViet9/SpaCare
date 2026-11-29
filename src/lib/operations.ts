@@ -100,7 +100,7 @@ const schemas = {
   replacePackageAdvisor: z.object({id:objectId,expectedUpdatedAt:date,expectedDocumentId:objectId,oldStaffId:objectId,newStaffId:objectId,reason:text}).strict(),
   linkAppointmentInvoice: z.object({appointmentId:objectId,invoiceId:objectId,reason:text}),
   checkout: z.object({customerId:objectId,appointmentId:objectId.optional(),actions:z.array(z.object({action:z.enum(['invoice','serviceInvoice','sellPackage','productInvoice']),data:z.record(z.string(),z.unknown())})).min(1).max(31)}),
-  productInvoice: z.object({customerId:objectId,dueDate:optionalInvoiceDeadline,items:z.array(z.object({productId:objectId,quantity:z.number().int().min(1).max(1_000_000_000),unitPrice:zeroMoney})).min(1).max(30)}),
+  productInvoice: z.object({productSellerId:objectId.optional(),customerId:objectId,dueDate:optionalInvoiceDeadline,items:z.array(z.object({productId:objectId,quantity:z.number().int().min(1).max(1_000_000_000),unitPrice:zeroMoney})).min(1).max(30)}),
   serviceGroup: z.object({name:z.string().transform(serviceGroupName).pipe(z.string().min(1,'Nhập tên nhóm dịch vụ.').max(100))}),
   ...cashCardInputs,
   ...productInputs,
@@ -148,11 +148,13 @@ const schemas = {
     packageName:text.optional(), packageType:z.enum(['SESSIONS','TIME']).optional(), totalSessions:z.number().int().min(1).max(10000).optional(), durationMonths:z.number().int().min(1).max(120).optional(), startsOn:dateOnly.optional()}),
   sellPackage: packageSaleInput,
   serviceInvoice: z.object({
+    productSellerId:objectId.optional(),
     additionalProducts:z.array(z.object({productId:objectId,quantity:z.number().int().min(1).max(1_000_000_000),unitPrice:zeroMoney})).max(30).optional(),
     customerId: objectId, staffId: objectId.optional(), dueDate:optionalInvoiceDeadline, cashCard: invoiceCardInput.optional(),
     items: z.array(z.object({ serviceId: objectId, total: zeroMoney.optional(), performerId: objectId.optional() })).min(1).max(30),
   }),
   invoice: z.object({
+    productSellerId:objectId.optional(),
     treatments: z.array(z.object({treatmentId:objectId,signature:signature.optional(),remainingBefore,performerId:objectId.optional()})).min(1).max(30).optional(),
     additionalProducts:z.array(z.object({productId:objectId,quantity:z.number().int().min(1).max(1_000_000_000),unitPrice:zeroMoney})).max(30).optional(),
     additionalServices:z.array(z.object({serviceId:objectId,total:zeroMoney,performerId:objectId.optional()})).max(30).optional(),
@@ -631,7 +633,16 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         invoice.commission=money((invoice.commission || 0)+items.reduce((sum,item)=>sum+item.commission,0),true);
         await invoice.save({session});
       };
-      const addProducts = async (invoice:any, items:{productId:string;quantity:number;unitPrice:number}[]) => {
+      const productSellerFor = async (selectedId:string|undefined) => {
+        ensure(selectedId,'Chọn nhân viên bán sản phẩm.');
+        ensure(actor.role==='OWNER'||actor.cashier||selectedId.toLowerCase()===actor.id.toLowerCase(),'Không có quyền chọn nhân viên bán sản phẩm khác.',403);
+        const seller=await get(User,selectedId);
+        ensure(seller.active===true&&['OWNER','STAFF'].includes(seller.role),'Nhân viên bán sản phẩm không hoạt động hoặc không hợp lệ.',409);
+        return {productSellerId:seller._id,productSellerName:seller.name};
+      };
+      const addProducts = async (invoice:any, items:{productId:string;quantity:number;unitPrice:number}[], selectedSellerId?:string) => {
+        if(!items.length)return;
+        const seller=await productSellerFor(selectedSellerId);
         ensure(new Set(items.map(item=>item.productId.toLowerCase())).size===items.length,'Không chọn trùng sản phẩm.');
         const lines=[];
         for(const item of items){
@@ -643,7 +654,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           await create(StockMovement,{checkoutInvoiceId:invoice._id,productId:product._id,productName:product.name,sku:product.sku,unit:product.unit,actorId:actor.id,actorName:user.name,direction:'OUT',kind:'SALE',quantity:item.quantity,before,after:product.stock,reason:'Bán hàng tại thu ngân'});
         }
         if(!lines.length)return;
-        Object.assign(invoice,{productSellerId:actor.id,productSellerName:user.name,productCommissionVersion:1,productCommissionAccrued:0});
+        Object.assign(invoice,{...seller,productCommissionVersion:1,productCommissionAccrued:0});
         invoice.productItems=lines;invoice.total=money(invoice.total+lines.reduce((sum,line)=>sum+line.total,0),true);
         invoice.status=invoiceState(invoice.total,invoice.paid);
         invoice.description=[invoice.description,...lines.map(line=>line.name)].filter(Boolean).join(' + ');
@@ -793,15 +804,15 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const d=schemas.productInvoice.parse(data);await get(Customer,d.customerId);
           if(d.dueDate)dayBounds(d.dueDate);
           target=await create(Invoice,{customerId:d.customerId,kind:'PRODUCT',description:'',total:0,paid:0,...(d.dueDate?{dueDate:d.dueDate}:{})});
-          await addProducts(target,d.items);linkedInvoiceId=String(target._id);break;
+          await addProducts(target,d.items,d.productSellerId);linkedInvoiceId=String(target._id);break;
         }
         case 'sellProduct': {
-          const d = schemas.sellProduct.parse(data); const customer = await get(Customer, d.customerId); const product = await get(Product, d.productId);
+          const d = schemas.sellProduct.parse(data); const seller=await productSellerFor(d.productSellerId); const customer = await get(Customer, d.customerId); const product = await get(Product, d.productId);
           ensure(product.active, 'Sản phẩm đã ngừng bán.');
           if (d.dueDate) dayBounds(d.dueDate);
           const before = product.stock; product.stock = stockBalance(before, 'OUT', d.quantity);
           const unitPrice = d.unitPrice ?? product.price;
-          target = await create(Invoice, { customerId: customer._id, productId: product._id, productName: product.name, productSku: product.sku, productUnit: product.unit, quantity: d.quantity, unitPrice, productSellerId:actor.id,productSellerName:user.name,productCommissionVersion:1,productCommissionAccrued:0, description: product.name, total: productTotal(unitPrice, d.quantity), paid: 0, kind: 'PRODUCT', ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...await consultant(customer, d.consultantId) });
+          target = await create(Invoice, { customerId: customer._id, productId: product._id, productName: product.name, productSku: product.sku, productUnit: product.unit, quantity: d.quantity, unitPrice, ...seller,productCommissionVersion:1,productCommissionAccrued:0, description: product.name, total: productTotal(unitPrice, d.quantity), paid: 0, kind: 'PRODUCT', ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...await consultant(customer, d.consultantId) });
           await product.save({ session });
           await create(StockMovement, { productId: product._id, productName: product.name, sku: product.sku, unit: product.unit, actorId: actor.id, actorName: user.name, kind: 'SALE', direction: 'OUT', quantity: d.quantity, before, after: product.stock, reason: 'Bán hàng', invoiceId: target._id });
           linkedInvoiceId = String(target._id);
@@ -1562,7 +1573,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           for (const item of serviceItems) {
             if (item.performerId && item.commission) await accrueCommission(target, String(item.performerId), 'INVOICE', String(item.lineId), target.performedAt, item.commission, item);
           }
-          if(d.additionalProducts?.length){ensure(!d.cashCard,'Thẻ tiền chỉ dùng cho hóa đơn chỉ có dịch vụ lẻ.',409);await addProducts(target,d.additionalProducts);}
+          if(d.additionalProducts?.length){ensure(!d.cashCard,'Thẻ tiền chỉ dùng cho hóa đơn chỉ có dịch vụ lẻ.',409);await addProducts(target,d.additionalProducts,d.productSellerId);}
           if (d.cashCard) { await applyNewDiscount(target); await redeemCard({ ...d.cashCard, invoiceId: String(target._id) }); }
           linkedInvoiceId = String(target._id);
           break;
@@ -1588,7 +1599,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
             }
             target = combined;
             await addServices(target,d.additionalServices || []);
-            await addProducts(target,d.additionalProducts || []);
+            await addProducts(target,d.additionalProducts || [],d.productSellerId);
             if (d.description && selections.length === 1 && !d.additionalServices?.length && !d.additionalProducts?.length) target.description = d.description;
             if (d.consultantId) Object.assign(target, await consultant(customer, d.consultantId));
             if (d.dueDate) target.dueDate=d.dueDate;
@@ -1603,7 +1614,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
             ensure(performer.active && ['OWNER', 'STAFF'].includes(performer.role), 'Người thực hiện phải là chủ spa hoặc nhân viên đang hoạt động.');
           }
           if (d.dueDate) dayBounds(d.dueDate);
-          const { cashCard, staffId, ...invoiceData } = d;
+          const { cashCard, staffId, productSellerId: _productSellerId, ...invoiceData } = d;
           const performer = staffId ? await performerFor(staffId, undefined) : undefined;
           const line = { lineId: newLineId(), serviceId: service._id, name: service.name, total: invoiceCharge(service.price, d.total, false), commission: service.commission || 0, ...(performer ? { performerId: performer._id } : {}) };
           target = await create(Invoice, {

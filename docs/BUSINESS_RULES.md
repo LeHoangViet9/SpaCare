@@ -1,5 +1,11 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PRODUCT-SELLER-001 — Chọn người bán thực tế — 29/11/2026
+
+CONFIRMED: giỏ có sản phẩm bắt buộc chọn người bán. STAFF mặc định chọn chính mình trên UI; OWNER/nhân sự có cashier được chọn người khác. Backend tra lại User cùng spa đang active, role OWNER/STAFF theo nhóm người hưởng hiện có, và kiểm quyền chọn khác; không tin ID/tên/quyền client. Quyền bán sản phẩm vẫn yêu cầu OWNER/cashier như hiện hành, không cấp quyền bán mới cho STAFF thường. OWNER để trống ban đầu để chủ động chọn. Thiếu người bán chặn toàn giao dịch, kể cả sản phẩm 0đ. Không nhận tỷ lệ hoa hồng từ client; cố định 5% phần thực thu sản phẩm theo cơ chế cộng dồn hiện có.
+
+Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId giữ người thực hiện; productSellerId/productSellerName và ledger staffId/staffName giữ người bán được xác thực/snapshot. Tách với KTV và tư vấn bán gói; không ảnh hưởng hoa hồng dịch vụ/gói, thanh toán, kho, payroll chốt hoặc dữ liệu cũ. Quyết định này thay phần tự lấy người thao tác trong BR-PRODUCT-COMMISSION-001, chỉ cho giao dịch bán mới, không đổi người bán lịch sử qua khoản thu sau đó.
+
 ## Nguồn yêu cầu Vercel Preview — 29/11/2026
 
 PROPOSED kỹ thuật sửa lỗi đăng nhập Preview: giữ kiểm tra nguồn yêu cầu ở backend trước xác thực/ghi dữ liệu; chỉ bổ sung hai origin HTTPS tường minh từ biến hệ thống VERCEL_URL/VERCEL_BRANCH_URL khi VERCEL=1, VERCEL_ENV=preview. Production/local vẫn dùng APP_ORIGIN. Không tin Host, forwarded host, request URL, nguồn thiếu/null hoặc wildcard Vercel. Không đổi quyền, trạng thái active, phạm vi spa, session hoặc nghiệp vụ tài chính; không sửa dữ liệu thật để kiểm tra.

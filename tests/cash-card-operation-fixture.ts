@@ -1,3 +1,4 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
@@ -40,7 +41,7 @@ state.Day=[{_id:'f'.repeat(24),spaId,day:spaDay(),status:'OPEN'}];
 (mongoose.connection as any).readyState=1;
 let queue=Promise.resolve();
 (mongoose.connection as any).transaction=(fn:any)=>{const result=queue.then(async()=>{const before=clone(state);try{return await fn({fixture:true});}catch(e){state=before;throw e;}});queue=result.catch(()=>{});return result;};
-const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
 function invoice(total=400000,kind='SERVICE',customer=customerId){const row={_id:String(new mongoose.Types.ObjectId()),spaId,customerId:customer,serviceId,kind,total,paid:0};state.Invoice.push(row);return row;}
 const sale={customerId,amount:800000,method:'CASH',receivedConfirmation:true};
 const key=randomUUID(),purchase=await call('sellCashCard',sale,key);await call('sellCashCard',sale,key);
@@ -365,7 +366,7 @@ state.Service.push({_id:repeatedServiceId,spaId,name:'Group massage',price:35000
 state.User.push({_id:secondTechId,spaId,name:'Second group technician',role:'STAFF',active:true,cashier:false});
 const groupCashierId=String(new mongoose.Types.ObjectId());
 state.User.push({_id:groupCashierId,spaId,name:'Group cashier',role:'STAFF',active:true,cashier:true});
-const groupCall=(action:string,data:any,key=randomUUID())=>operate({...actor,id:groupCashierId,name:'Group cashier',role:'STAFF',cashier:true},action,data,key);
+const groupCall=(action:string,data:any,key=randomUUID())=>operate({...actor,id:groupCashierId,name:'Group cashier',role:'STAFF',cashier:true},action,withFixtureProductSeller(action,data,groupCashierId),key);
 for(const count of [2,3])for(const different of [false,true]){
  const performers=Array.from({length:count},(_,index)=>different&&index%2?secondTechId:performerId);
  const values={customerId,items:performers.map(performerId=>({serviceId:repeatedServiceId,performerId}))};

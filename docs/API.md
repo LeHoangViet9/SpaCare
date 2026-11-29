@@ -1,5 +1,11 @@
 # API nội bộ
 
+## productSellerId bắt buộc khi bán sản phẩm — 29/11/2026
+
+PROPOSED contract theo BR-PRODUCT-SELLER-001 CONFIRMED: sellProduct/productInvoice nhận productSellerId; serviceInvoice/invoice nhận cùng field khi additionalProducts có phần tử. checkout đặt productSellerId trong data của action con chứa sản phẩm, không dùng sellerId của gói hoặc staffId KTV. Field là ObjectId, parse optional để không đổi hóa đơn không có sản phẩm; backend bắt buộc lúc bán/thêm sản phẩm và không có fallback người đăng nhập. UI chỉ mặc định chính mình cho STAFF, OWNER phải chọn.
+
+Trong transaction, actor vẫn được kiểm active/role/cashier từ DB; chỉ OWNER/cashier hoặc chính mình được chọn người hưởng, không mở rộng quyền action. User đích phải cùng spa, active=true, role OWNER/STAFF; thiếu lựa chọn trả 400, ID sai định dạng trả validation 400, tham chiếu khác spa/không tồn tại 404, inactive/sai role 409 và thiếu quyền 403. Lỗi rollback hóa đơn/kho/quyền lợi/ledger/audit cùng giao dịch; retry cùng key/người bán trả kết quả cũ, đổi người bán cùng key trả 409. Không nhận productSellerName/rate từ client để lưu/tính; snapshot tên lấy User, rate cố định 5. Các action payment/allocate/reversal không đổi người bán hóa đơn đã lưu.
+
 ## Origin trên Vercel Preview — 29/11/2026
 
 PROPOSED kỹ thuật sửa lỗi 403 tại checkOrigin: mọi route đang gọi checkOrigin (đăng nhập/đăng ký/đăng xuất, operations, đặt lịch theo slug, thông báo, upload ảnh) tiếp tục yêu cầu Origin tường minh. Chấp nhận origin chuẩn hóa từ APP_ORIGIN. Riêng khi server có VERCEL=1 và VERCEL_ENV=preview, thêm đúng https://VERCEL_URL và https://VERCEL_BRANCH_URL do Vercel cấp. Hai biến chứa hostname không có giao thức, port, path, credentials hoặc wildcard. Không dùng Host/X-Forwarded-Host/request.url, không tin mọi *.vercel.app. Thiếu Origin, Origin=null, nguồn khác hoặc cấu hình không hợp lệ trả 403 thay vì 500.

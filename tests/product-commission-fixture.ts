@@ -1,3 +1,4 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import {randomUUID} from 'node:crypto';
@@ -5,7 +6,7 @@ import {operate} from '../src/lib/operations';
 import {allModels, Invoice, InvoiceAdjustment, User, Control, Customer, CashEntry, Payment, Deposit, Allocation, CashCard, CashCardUse, Treatment, Commission, InvoiceLineCommission, SaleCommission, SharedSaleCommission, Payroll, Service, Product, StockMovement, Day, Audit, Idempotency} from '../src/lib/models';
 import {spaDay} from '../src/lib/rules';
 import {cashFlowNet} from '../src/lib/cash-flow';
-import {PackageTemplate} from '../src/lib/models';
+import {PackageTemplate,TreatmentUse} from '../src/lib/models';
 const id=()=>String(new mongoose.Types.ObjectId()),spaId=id(),owner=id(),customer=id(),service=id(),tech=id();
 const actor={id:owner,spaId,name:'Owner',role:'OWNER' as const,cashier:false};
 const clone=(v:any)=>JSON.parse(JSON.stringify(v));let state:Record<string,any[]>={};let tick=Date.now(),fail='';
@@ -39,14 +40,14 @@ const add=(model:any,fields:any)=>{const row={_id:id(),spaId,createdAt:new Date(
 add(Control,{revision:0});add(User,{_id:owner,name:'Owner',role:'OWNER',active:true});add(User,{_id:tech,name:'Technician',role:'STAFF',active:true,cashier:true});
 add(Customer,{_id:customer,name:'Customer'});add(Service,{_id:service,name:'Service',active:true});add(Day,{day:spaDay(),status:'OPEN'});
 const current=(bill:any)=>state.Invoice.find(r=>r._id===bill._id);
-const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
 function sale(){const bill=add(Invoice,{customerId:customer,serviceId:service,kind:'SERVICE',description:'Original',total:1000000,paid:1000000,status:'PAID',refunded:0});const entry=add(CashEntry,{customerId:customer,amount:1000000,day:spaDay(),method:'CASH',direction:'IN',kind:'PAYMENT',reversed:false});const payment=add(Payment,{invoiceId:bill._id,amount:1000000,receiptId:entry._id,reversed:false});return {bill,entry,payment};}
 const payload=(bill:any,mode='CORRECT',total=600000)=>({id:bill._id,expectedUpdatedAt:current(bill).updatedAt,mode,total,reason:'Owner reason',stockHandling:'KEEP_OUT',entitlementHandling:'KEEP',giftHandling:'KEEP'});
 const commit=async(data:any,key=randomUUID())=>{const preview=await call('previewInvoiceAdjustment',data);return {preview,data:{...data,confirmed:true,expectedPreview:preview.previewToken},key};};
 const product=add(Product,{name:'Original product',sku:'P',unit:'bottle',stock:100,price:1000,active:true});
 const ledger=(invoiceId:string)=>state.SaleCommission.filter(r=>r.invoiceId===invoiceId&&r.category==='PRODUCT_SALE');
 const total=(invoiceId:string)=>ledger(invoiceId).reduce((n,r)=>n+r.amount,0);
-const staffCall=(action:string,data:any,key=randomUUID())=>operate({...actor,id:tech,role:'STAFF',cashier:true},action,data,key);
+const staffCall=(action:string,data:any,key=randomUUID())=>operate({...actor,id:tech,role:'STAFF',cashier:true},action,withFixtureProductSeller(action,data,tech),key);
 const sellKey=randomUUID();
 const sold=await staffCall('sellProduct',{customerId:customer,productId:product._id,quantity:1},sellKey);
 assert.deepEqual(await staffCall('sellProduct',{customerId:customer,productId:product._id,quantity:1},sellKey),sold);
@@ -121,3 +122,56 @@ await call('refundPackage',{invoiceId:checkout.id,amount:100,exceptionApproved:t
 assert.equal(total(checkout.id),18);assert.equal(packageTotal(),27);
 req=await commit(payload(current({_id:checkout.id}),'VOID',0));
 await call('applyInvoiceAdjustment',req.data);assert.equal(total(checkout.id),0);assert.equal(packageTotal(),0);
+// New product sales must explicitly choose a validated seller. These deliberately
+// bypass the regression-fixture helper so missing inputs cannot be defaulted.
+const sellerInputs=[
+  ['sellProduct',{customerId:customer,productId:product._id,quantity:1}],
+  ['productInvoice',{customerId:customer,items:[{productId:product._id,quantity:1,unitPrice:400}]}],
+  ['serviceInvoice',{customerId:customer,items:[{serviceId:service,total:600,performerId:tech}],additionalProducts:[{productId:product._id,quantity:1,unitPrice:400}]}],
+  ['checkout',{customerId:customer,actions:[{action:'productInvoice',data:{items:[{productId:product._id,quantity:1,unitPrice:400}]}}]}],
+] as const;
+for(const [action,input]of sellerInputs){
+  const before=clone(state);
+  await assert.rejects(operate(actor,action,input,randomUUID()),/Chọn nhân viên bán sản phẩm/);
+  assert.deepEqual(state,before);
+}
+const foreignSeller=add(User,{spaId:id(),name:'Foreign seller',role:'STAFF',active:true});
+const inactiveSeller=add(User,{name:'Inactive seller',role:'STAFF',active:false});
+const customerSeller=add(User,{name:'Customer account',role:'CUSTOMER',active:true});
+for(const [sellerId,status]of [[foreignSeller._id,404],[inactiveSeller._id,409],[customerSeller._id,409],[id(),404]] as const){
+  const before=clone(state);
+  await assert.rejects(operate(actor,'sellProduct',{...sellerInputs[0][1],productSellerId:sellerId},randomUUID()),(e:any)=>e.status===status);
+  assert.deepEqual(state,before);
+}
+const chosenKey=randomUUID(),chosenData={...sellerInputs[1][1],productSellerId:tech,productSellerName:'Injected name',rate:100};
+const chosen=await operate(actor,'productInvoice',chosenData,chosenKey);
+assert.deepEqual(await operate(actor,'productInvoice',chosenData,chosenKey),chosen);
+const chosenBill=current({_id:chosen.id});
+assert.equal(chosenBill.createdBy,owner);assert.equal(chosenBill.creatorName,'Owner');
+assert.equal(chosenBill.productSellerId,tech);assert.equal(chosenBill.productSellerName,'Renamed staff');
+await call('payment',{invoiceId:chosen.id,amount:400,method:'CASH',receivedConfirmation:true});
+assert.equal(total(chosen.id),20);assert.equal(ledger(chosen.id)[0].staffId,tech);assert.equal(ledger(chosen.id)[0].rate,5);
+assert.ok(state.Audit.some(r=>r.targetId===chosen.id&&r.actorId===owner&&r.details.productSellerId===tech));
+// Active cashier can sell on behalf of another member; non-cashier cannot gain
+// sales rights by forging the actor role/cashier booleans supplied to operate.
+const otherSeller=await staffCall('sellProduct',{...sellerInputs[0][1],productSellerId:owner});
+assert.equal(current({_id:otherSeller.id}).createdBy,tech);assert.equal(current({_id:otherSeller.id}).productSellerId,owner);
+state.User.find(r=>r._id===tech).cashier=false;
+await assert.rejects(operate({...actor,id:tech,role:'OWNER',cashier:true},'sellProduct',{...sellerInputs[0][1],productSellerId:owner},randomUUID()),(e:any)=>e.status===403);
+state.User.find(r=>r._id===tech).cashier=true;
+await assert.rejects(operate(actor,'productInvoice',{...chosenData,productSellerId:owner},chosenKey),(e:any)=>e.status===409);
+// Missing selection on a treatment visit must also roll back the consumed session.
+(TreatmentUse as any).countDocuments=(filter:any)=>query(state.TreatmentUse.filter(row=>match(row,filter)).length);
+const freshPlan=await call('sellPackage',{customerId:customer,templateId:template._id});
+const sessionProduct={customerId:customer,serviceId:service,treatments:[{treatmentId:freshPlan.id,remainingBefore:3,performerId:tech}],additionalProducts:[{productId:product._id,quantity:1,unitPrice:400}]};
+const beforeVisit=clone(state);
+await assert.rejects(operate(actor,'invoice',sessionProduct,randomUUID()),/Chọn nhân viên bán sản phẩm/);assert.deepEqual(state,beforeVisit);
+const visit=await operate(actor,'invoice',{...sessionProduct,productSellerId:tech},randomUUID());
+assert.equal(current({_id:visit.invoiceId}).productSellerId,tech);
+// Product seller remains independent from the package consultant on one invoice.
+const separate=await operate(actor,'checkout',{customerId:customer,actions:[
+  {action:'productInvoice',data:{items:[{productId:product._id,quantity:1,unitPrice:400}],productSellerId:tech}},
+  {action:'sellPackage',data:{templateId:template._id,sellerId:owner}},
+],payments:[{amount:1000,method:'CASH',receivedConfirmation:true,receivedOn:spaDay()}]},randomUUID());
+assert.equal(total(separate.id),20);assert.equal(ledger(separate.id)[0].staffId,tech);
+assert.equal(state.SaleCommission.find(r=>r.invoiceId===separate.id&&r.category==='PACKAGE_SALE').staffId,owner);

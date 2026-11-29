@@ -1,5 +1,9 @@
 # SpaCare — Mô hình dữ liệu
 
+## Người thao tác và người bán sản phẩm — 29/11/2026
+
+PROPOSED kỹ thuật thực hiện BR-PRODUCT-SELLER-001 CONFIRMED: tái sử dụng Invoice.productSellerId/productSellerName để lưu User được chọn đã xác thực active/role/cùng spa. Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId tiếp tục lấy phiên backend, có thể khác người bán. SaleCommission PRODUCT_SALE.staffId/staffName lấy snapshot người bán trên Invoice, không lấy người thu khoản tiếp theo. Không thêm schema/index/collection hoặc migration/backfill; lịch sử và version tính 5% hiện có giữ nguyên.
+
 ## Sửa origin cho Preview — 29/11/2026
 
 PROPOSED kỹ thuật: allowlist nguồn yêu cầu lấy từ cấu hình server/Vercel Preview, không lưu trong DB. Không đổi schema/index/session, không backfill hay migration. Chi tiết contract tại API → Origin trên Vercel Preview.

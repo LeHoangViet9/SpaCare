@@ -44,9 +44,11 @@ function PaymentHarness() {
 }
 function RepeatedServiceHarness() {
  const [saved,setSaved]=React.useState('');
- const data={...fixture,products:[{_id:'3'.repeat(24),name:'Dầu gội QA',unit:'chai',price:50000,stock:10,active:true}],packageTemplates:[{_id:'4'.repeat(24),serviceId:service,name:'Gói dùng sau QA',price:600000,totalSessions:3,active:true}],services:[{_id:service,name:'Massage nhóm',category:'Nhóm QA',price:350000,commission:20000,active:true}],staff:[
+ const data={...fixture,...(new URLSearchParams(location.search).has('staffSeller')?{user:{id:'1'.repeat(24),name:'Kỹ thuật viên An',role:'STAFF',cashier:true}}:{}),products:[{_id:'3'.repeat(24),name:'Dầu gội QA',unit:'chai',price:50000,stock:10,active:true}],packageTemplates:[{_id:'4'.repeat(24),serviceId:service,name:'Gói dùng sau QA',price:600000,totalSessions:3,active:true}],services:[{_id:service,name:'Massage nhóm',category:'Nhóm QA',price:350000,commission:20000,active:true}],staff:[
   {_id:'1'.repeat(24),name:'Kỹ thuật viên An',role:'STAFF',active:true},
   {_id:'2'.repeat(24),name:'Kỹ thuật viên Bình',role:'STAFF',active:true},
+  {_id:'5'.repeat(24),name:'Nhân viên ngừng hoạt động',role:'STAFF',active:false},
+  {_id:'6'.repeat(24),name:'Khách hàng',role:'CUSTOMER',active:true},
  ]};
  return <><Cashier data={data} busy={false} initialMode="service" initialCustomer={data.customers[0]} onSubmit={(action,values)=>setSaved(JSON.stringify({action,values}))} onInvoices={()=>{}} onNewCustomer={()=>{}}/><output hidden id="saved-cashier">{saved}</output></>;
 }

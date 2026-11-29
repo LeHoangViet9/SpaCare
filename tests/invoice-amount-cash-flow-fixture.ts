@@ -1,3 +1,4 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -138,7 +139,7 @@ function setup(received:number,closed=false){
   add(Payment,{invoiceId:invoice._id,receiptId:receipt._id,amount:received,reversed:false});
   return {invoice,receipt,book};
 }
-const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
 const makeQuery=(section:string,from=oldDay,to=today)=>workspaceQuery(new URLSearchParams({section,from,to}));
 async function correct(invoice:any){
   const data={id:invoice._id,expectedUpdatedAt:invoice.updatedAt.toISOString(),mode:'CORRECT',total:300000,reason:'Correct amount without collecting money'};
