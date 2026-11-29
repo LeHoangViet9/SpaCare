@@ -1,3 +1,5 @@
+import { syncProductCommission } from './product-commission';
+import { productCommissionTarget } from './product-commission-rules';
 import {optionalInvoiceDeadline} from './invoice-deadline';
 import { invoiceDiscount } from './invoice-discount';
 import { ensureGroupedPackageIndex } from './package-invoice-indexes';
@@ -355,6 +357,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
             ...(row.payrollId ? { payrollId: String(row.payrollId) } : {}),
             ...(row.customerId ? { customerId: String(row.customerId) } : {}),
             ...(row.serviceId ? { serviceId: String(row.serviceId) } : {}),
+            ...(row.productItems ? {productItems:row.productItems,productReceived:row.productReceived,rate:row.rate} : {}),
             ...(row.serviceName ? { serviceName: row.serviceName } : {}),
             ...(row.category ? { category: row.category } : {}),
             ...(row.sourceType ? { sourceType: row.sourceType } : {}),
@@ -470,12 +473,14 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         return commission;
       };
       const syncSaleCommission = async (invoice:any, sourceType:string, sourceId:string) => {
+        await syncProductCommission(actor.spaId, invoice, sourceType, sourceId, session);
         if (invoice.kind !== 'PACKAGE' || ![1,2].includes(invoice.saleCommissionVersion) || !invoice.sellerId) return;
         const shared = invoice.saleCommissionVersion === 2;
         const ledger = shared ? SharedSaleCommission : SaleCommission;
         const existing = await ledger.findOne({...scope,sourceType,sourceId}).session(session); if(existing) return;
         const accrued = invoice.saleCommissionAccrued || 0;
-        const {target:total,delta} = packageCommissionDelta(invoice.paid,invoice.financialRevision ? 0 : invoice.refunded || 0,invoice.total,accrued);
+        const productMixed = invoice.productCommissionVersion === 1;
+        const {target:total,delta} = packageCommissionDelta(productMixed ? productCommissionTarget(invoice).packageReceived : invoice.paid,productMixed || invoice.financialRevision ? 0 : invoice.refunded || 0,invoice.total,accrued);
         if (shared) {
           const participants = invoice.saleParticipants || [];
           ensure(participants.length > 1, 'Hóa đơn thiếu danh sách chia hoa hồng.');
@@ -638,6 +643,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           await create(StockMovement,{checkoutInvoiceId:invoice._id,productId:product._id,productName:product.name,sku:product.sku,unit:product.unit,actorId:actor.id,actorName:user.name,direction:'OUT',kind:'SALE',quantity:item.quantity,before,after:product.stock,reason:'Bán hàng tại thu ngân'});
         }
         if(!lines.length)return;
+        Object.assign(invoice,{productSellerId:actor.id,productSellerName:user.name,productCommissionVersion:1,productCommissionAccrued:0});
         invoice.productItems=lines;invoice.total=money(invoice.total+lines.reduce((sum,line)=>sum+line.total,0),true);
         invoice.status=invoiceState(invoice.total,invoice.paid);
         invoice.description=[invoice.description,...lines.map(line=>line.name)].filter(Boolean).join(' + ');
@@ -795,7 +801,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           if (d.dueDate) dayBounds(d.dueDate);
           const before = product.stock; product.stock = stockBalance(before, 'OUT', d.quantity);
           const unitPrice = d.unitPrice ?? product.price;
-          target = await create(Invoice, { customerId: customer._id, productId: product._id, productName: product.name, productSku: product.sku, productUnit: product.unit, quantity: d.quantity, unitPrice, description: product.name, total: productTotal(unitPrice, d.quantity), paid: 0, kind: 'PRODUCT', ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...await consultant(customer, d.consultantId) });
+          target = await create(Invoice, { customerId: customer._id, productId: product._id, productName: product.name, productSku: product.sku, productUnit: product.unit, quantity: d.quantity, unitPrice, productSellerId:actor.id,productSellerName:user.name,productCommissionVersion:1,productCommissionAccrued:0, description: product.name, total: productTotal(unitPrice, d.quantity), paid: 0, kind: 'PRODUCT', ...(d.dueDate ? { dueDate: d.dueDate } : {}), ...await consultant(customer, d.consultantId) });
           await product.save({ session });
           await create(StockMovement, { productId: product._id, productName: product.name, sku: product.sku, unit: product.unit, actorId: actor.id, actorName: user.name, kind: 'SALE', direction: 'OUT', quantity: d.quantity, before, after: product.stock, reason: 'Bán hàng', invoiceId: target._id });
           linkedInvoiceId = String(target._id);
@@ -903,7 +909,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           // keeps those drafts approvable; fillPayroll below then separates each ledger.
           ensure(ids === [...target.commissionIds,...(target.invoiceLineCommissionIds || []),...(target.saleCommissionIds || []),...(target.sharedSaleCommissionIds || [])].map((id: any) => String(id)).sort().join(','), 'Hoa hồng đã thay đổi. Cập nhật bản nháp trước khi duyệt.', 409);
           const latest=commissionTotals(commissions);
-          ensure(latest.serviceCommissionTotal === (target.serviceCommissionTotal ?? target.commissionTotal) && latest.saleCommissionTotal === (target.saleCommissionTotal || 0),'Số hoa hồng dịch vụ/bán gói đã đổi. Cập nhật nháp cuối kỳ trước khi duyệt.',409);
+          ensure(latest.serviceCommissionTotal === (target.serviceCommissionTotal ?? target.commissionTotal) && latest.saleCommissionTotal === (target.saleCommissionTotal || 0),'Số hoa hồng dịch vụ/bán hàng đã đổi. Cập nhật nháp cuối kỳ trước khi duyệt.',409);
           fillPayroll(target, commissions);
           ensure(target.total === d.expectedTotal, 'Số tiền đã thay đổi. Kiểm tra lại bảng lương.', 409);
           const attachPayroll = async (model: mongoose.Model<any>, commissionIds: any[]) => {

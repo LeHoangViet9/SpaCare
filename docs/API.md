@@ -1,5 +1,13 @@
 # API nội bộ
 
+## Hoa hồng sản phẩm — 29/11/2026
+
+PROPOSED contract thực hiện BR-PRODUCT-COMMISSION-001: không thêm field tỷ lệ/người hưởng từ client. sellProduct/productInvoice, serviceInvoice.additionalProducts, invoice.additionalProducts khi dùng gói và checkout hiện có tự snapshot người bán từ tài khoản active cùng spa của transaction. payment/splitPayment/allocate và thao tác đảo đồng bộ ledger PRODUCT_SALE theo thực thu cộng dồn; không thêm lineAllocations hoặc sửa paid theo dòng.
+
+GET payroll view=commission trả category=PRODUCT_SALE, productItems[] snapshot, staffName, rate=5, productReceived và amount (có thể âm). summary.saleCommission là tổng bán gói + sản phẩm; summary.packageCommission/productCommission là từng phần. Salary dùng saleCommissionTotal/saleCommissionIds hiện có. STAFF chỉ đọc của mình, OWNER trong spa; OWNER hưởng hoa hồng khi bán nhưng không tham gia lương. Export hoa hồng và báo cáo nhân viên/CSV bao gồm sản phẩm trong tổng bán hàng, chi tiết bảng kê có nhãn riêng.
+
+previewInvoiceAdjustment/applyInvoiceAdjustment hiện có thêm commissionChanges.category=PRODUCT_SALE với snapshot sản phẩm/IDs nguồn khi cần bù. VOID đưa target về 0; CORRECT đối chiếu số tiền/phần sản phẩm sau sửa, ledger bù vào kỳ chưa chốt, nháp cần cập nhật. refundInvoiceAdjustment chỉ hoàn credit đã loại khỏi cơ sở hoa hồng, không trừ lần hai. Giữ giới hạn hiện có cho hóa đơn hỗn hợp có gói khi sửa tiền/nội dung; không tạo API hoàn sản phẩm riêng. Transaction/Control/idempotency/audit, active account và spa scope giữ nguyên.
+
 ## Ghi nhận dùng gói theo khách đứng tên — 13/11/2026 (ưu tiên mới nhất)
 
 Contract PROPOSED kỹ thuật thực hiện BR-TRT-OWNER-USE-001 CONFIRMED, use nhận treatmentId, staffId?, signature?, remainingBefore?, appointmentId? và sessions[] theo cấu trúc hiện có đã bỏ recipientCustomerId/recipientName/recipientPhone. invoice.treatments[] chỉ nhận treatmentId/remainingBefore/performerId?/signature?. completeTreatmentAppointment.treatments[] chỉ nhận treatmentId/remainingBefore?/signature?. use/sessions[] strict từ chối dữ liệu người nhận đã bỏ; invoice.treatments[] và completeTreatmentAppointment.treatments[] loại field dư theo validation hiện có. Client không gửi isShared hoặc danh tính chủ gói để thay nguồn backend.

@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import mongoose from 'mongoose';
+import {Spa,User,Control,Customer,Service,PackageTemplate,Product,Invoice,Payment,SaleCommission,Payroll,InvoiceLineCommission} from '../src/lib/models';
+import {operate} from '../src/lib/operations';
+import {readPayroll,payrollQuery} from '../src/lib/payroll-read';
+import {commissionExport} from '../src/lib/export-read';
+import {readReport} from '../src/lib/report-read';
+import {workspaceQuery} from '../src/lib/workspace-query';
+import {spaDay} from '../src/lib/rules';
+
+// Only invoked by the integration harness after its spacare_test safety checks.
+export async function productCommissionIntegration(extraSpaIds:mongoose.Types.ObjectId[]) {
+  const spa=await Spa.create({name:'Synthetic product commission'});extraSpaIds.push(spa._id);
+  const spaId=spa._id;
+  const owner=await User.create({spaId,name:'Owner',role:'OWNER',active:true,passwordHash:'unused synthetic hash'});
+  const staff=await User.create({spaId,name:'Seller snapshot',role:'STAFF',cashier:true,active:true,passwordHash:'unused synthetic hash',baseSalary:1000});
+  const actor={spaId:String(spaId),id:String(owner._id),name:owner.name,role:'OWNER' as const,cashier:true};
+  const seller={...actor,id:String(staff._id),name:staff.name,role:'STAFF' as const};
+  const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+  await Control.create({spaId});
+  const customer=await Customer.create({spaId,name:'Synthetic customer',phone:'0900000000'});
+  const customerId=String(customer._id),day=spaDay(),month=day.slice(0,7);
+  const service=await Service.create({spaId,name:'Service',price:600,commission:7,active:true});
+  const template=await PackageTemplate.create({spaId,serviceId:service._id,name:'Package',price:600,totalSessions:3,packageType:'SESSIONS',active:true});
+  const products=[];
+  for(let i=0;i<2;i++)products.push(await Product.create({spaId,name:'Product snapshot '+i,sku:'PC'+i,unit:'bottle',price:200,stock:100,active:true}));
+  const items=products.map(p=>({productId:String(p._id),quantity:1,unitPrice:200}));
+  const pay=(amount:number)=>({amount,method:'CASH',receivedOn:day,receivedConfirmation:true});
+  const sum=async(invoiceId:string,category='PRODUCT_SALE')=>(await SaleCommission.find({spaId,invoiceId,category}).lean()).reduce((n,r)=>n+r.amount,0);
+  await call('openDay',{day,opening:0});
+  const sale=await operate(seller,'productInvoice',{customerId,items},randomUUID());
+  await Product.updateOne({spaId,_id:products[0]._id},{$set:{name:'Renamed product'}});
+  await User.updateOne({spaId,_id:staff._id},{$set:{name:'Renamed seller'}});
+  const key=randomUUID(),payment={invoiceId:sale.id,...pay(19)};
+  await Promise.all([call('payment',payment,key),call('payment',payment,key)]);
+  assert.equal(await Payment.countDocuments({spaId,invoiceId:sale.id}),1);assert.equal(await sum(sale.id),0);
+  await call('payment',{invoiceId:sale.id,...pay(381)});assert.equal(await sum(sale.id),20);
+  const rows=await SaleCommission.find({spaId,invoiceId:sale.id,category:'PRODUCT_SALE'}).lean();
+  assert.equal(rows[0].staffName,'Seller snapshot');assert.equal(rows[0].productItems[0].name,'Product snapshot 0');assert.equal(rows[0].serviceId,undefined);
+  const mixed=await call('checkout',{customerId,actions:[{action:'productInvoice',data:{items}},{action:'sellPackage',data:{templateId:String(template._id)}}],payments:[pay(1000)]});
+  assert.equal(await sum(mixed.id),20);assert.equal(await sum(mixed.id,'PACKAGE_SALE'),30);
+  const serviceSale=await call('serviceInvoice',{customerId,items:[{serviceId:String(service._id),performerId:String(staff._id)}],additionalProducts:items,discount:{type:'PERCENT',value:10},payments:[pay(900)]});
+  assert.equal(await sum(serviceSale.id),18);
+  assert.equal((await InvoiceLineCommission.findOne({spaId,invoiceId:serviceSale.id}))!.amount,7);
+  const salary=await readPayroll(actor,payrollQuery(new URLSearchParams({month,view:'salary',employee:String(staff._id)})));
+  assert.equal(salary.rows[0].saleCommissionTotal,20);
+  const commission=await readPayroll(seller,payrollQuery(new URLSearchParams({month,view:'commission'})));
+  assert.equal(commission.summary.productCommission,20);
+  const exported=await commissionExport(seller,month,'');
+  assert.ok(exported.tables[1].rows.some(row=>String(row[2]).includes('Bán sản phẩm · 5%: Product snapshot 0')));
+  const report=await readReport(actor,workspaceQuery(new URLSearchParams({section:'reports',from:day,to:day})));
+  assert.equal(report.employees.find((r:any)=>String(r._id)===String(staff._id))?.saleCommission,20);
+  // Payroll approval/settlement and later negative compensation use the existing IDs.
+  const draft=await call('savePayroll',{staffId:String(staff._id),month,bonus:0,deductions:0,advance:0,note:'Synthetic'});
+  const saved=(await Payroll.findOne({spaId,_id:draft.id}))!;
+  assert.equal(saved.saleCommissionTotal,20);
+  await call('approvePayroll',{id:draft.id,expectedTotal:saved.total});
+  const locked=JSON.stringify(await Payroll.findOne({spaId,_id:draft.id}).lean());
+  const bill=(await Invoice.findOne({spaId,_id:sale.id}))!;
+  const input={id:sale.id,expectedUpdatedAt:bill.updatedAt.toISOString(),mode:'VOID',total:0,reason:'Synthetic void',stockHandling:'KEEP_OUT'};
+  const preview=await call('previewInvoiceAdjustment',input);
+  await call('applyInvoiceAdjustment',{...input,confirmed:true,expectedPreview:preview.previewToken});
+  assert.equal(await sum(sale.id),0);assert.equal(JSON.stringify(await Payroll.findOne({spaId,_id:draft.id}).lean()),locked);
+  const compensation=(await SaleCommission.findOne({spaId,invoiceId:sale.id,sourceType:'PRODUCT_INVOICE_ADJUSTMENT'}))!;
+  assert.ok(spaDay(compensation.earnedAt).slice(0,7)>month);
+}

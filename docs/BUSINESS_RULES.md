@@ -1,5 +1,11 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PRODUCT-COMMISSION-001 — 29/11/2026
+
+CONFIRMED: hoa hồng bán mọi sản phẩm = 5% phần thực thu cho sản phẩm, cộng dồn và floor VNĐ; thu lại/retry không ghi trùng. Người bán là OWNER/STAFF đang thực hiện bán từ phiên đã kiểm active/cashier/cùng spa ở backend, không phải người thu nợ sau đó, tư vấn khách hoặc KTV. Tên người hưởng/sản phẩm giữ snapshot. Bao phủ sellProduct, productInvoice, additionalProducts và checkout được hỗ trợ. Tổng bán hàng/lương STAFF/báo cáo gồm PRODUCT_SALE, phân biệt nhãn Bán sản phẩm · 5% với Bán gói. Không hồi tố hoặc sửa lương APPROVED/PAID; giữ quyền và cơ chế ledger điều chỉnh hiện hành.
+
+PROPOSED kỹ thuật đang áp dụng: phân bổ thực thu cộng dồn theo tỷ trọng tổng giá trị dòng sản phẩm trên tổng giá trị mọi dòng, trước giảm giá; giảm giá chung được chia cùng tỷ trọng. BigInt bảo toàn VNĐ khi nhân/chia; target=floor(floor(netPaid × productGross / allGross)/20), ledger chỉ ghi target − accrued. Hóa đơn mới vừa sản phẩm vừa gói áp cùng tỷ trọng cho phần gói, quỹ gói vẫn 5%/chia đều hiện hành; không lấy tiền sản phẩm tính thêm bán gói. Không đổi hóa đơn thiếu productCommissionVersion=1. Bút toán đảo/điều chỉnh âm chuyển vào kỳ lương đầu tiên chưa chốt; nháp cần cập nhật. Hoàn adjustmentCredit sau giảm nghĩa vụ không trừ hoa hồng lần hai. Giới hạn và ví dụ tại [PRODUCT_COMMISSION.md](PRODUCT_COMMISSION.md).
+
 ## Ghi nhận dùng gói theo khách đứng tên — 13/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED — BR-TRT-OWNER-USE-001 theo yêu cầu mới nhất, mỗi TreatmentUse mới gắn customerId và ownerCustomerId lấy từ Treatment.customerId đã kiểm tra cùng spa. Không thu thập tên, điện thoại hoặc hồ sơ người nhận riêng khi dùng/tặng lượt gói. Mỗi lượt thành công trừ đúng một buổi SESSIONS, retry cùng Idempotency-Key không trừ lại và lỗi rollback toàn bộ. Giỏ nhiều lượt tường minh vẫn trừ một buổi cho từng lượt. Quy tắc TIME, quota, số thứ tự buổi, ngày thực hiện, KTV, hoa hồng và quyền giữ như hiện tại.
