@@ -1,3 +1,4 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import mongoose from 'mongoose';
@@ -17,7 +18,7 @@ export async function productCommissionIntegration(extraSpaIds:mongoose.Types.Ob
   const staff=await User.create({spaId,name:'Seller snapshot',role:'STAFF',cashier:true,active:true,passwordHash:'unused synthetic hash',baseSalary:1000});
   const actor={spaId:String(spaId),id:String(owner._id),name:owner.name,role:'OWNER' as const,cashier:true};
   const seller={...actor,id:String(staff._id),name:staff.name,role:'STAFF' as const};
-  const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+  const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
   await Control.create({spaId});
   const customer=await Customer.create({spaId,name:'Synthetic customer',phone:'0900000000'});
   const customerId=String(customer._id),day=spaDay(),month=day.slice(0,7);
@@ -29,7 +30,10 @@ export async function productCommissionIntegration(extraSpaIds:mongoose.Types.Ob
   const pay=(amount:number)=>({amount,method:'CASH',receivedOn:day,receivedConfirmation:true});
   const sum=async(invoiceId:string,category='PRODUCT_SALE')=>(await SaleCommission.find({spaId,invoiceId,category}).lean()).reduce((n,r)=>n+r.amount,0);
   await call('openDay',{day,opening:0});
-  const sale=await operate(seller,'productInvoice',{customerId,items},randomUUID());
+  const sale=await operate(actor,'productInvoice',{customerId,items,productSellerId:seller.id},randomUUID());
+  const created=(await Invoice.findOne({spaId,_id:sale.id}).lean())!;
+  assert.equal(String(created.createdBy),actor.id);assert.equal(String(created.productSellerId),seller.id);
+  await assert.rejects(operate(actor,'productInvoice',{customerId,items},randomUUID()),/Chọn nhân viên bán sản phẩm/);
   await Product.updateOne({spaId,_id:products[0]._id},{$set:{name:'Renamed product'}});
   await User.updateOne({spaId,_id:staff._id},{$set:{name:'Renamed seller'}});
   const key=randomUUID(),payment={invoiceId:sale.id,...pay(19)};

@@ -1,5 +1,11 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PRODUCT-SELLER-001 — Chọn người bán thực tế — 29/11/2026
+
+CONFIRMED: giỏ có sản phẩm bắt buộc chọn người bán. STAFF mặc định chọn chính mình trên UI; OWNER/nhân sự có cashier được chọn người khác. Backend tra lại User cùng spa đang active, role OWNER/STAFF theo nhóm người hưởng hiện có, và kiểm quyền chọn khác; không tin ID/tên/quyền client. Quyền bán sản phẩm vẫn yêu cầu OWNER/cashier như hiện hành, không cấp quyền bán mới cho STAFF thường. OWNER để trống ban đầu để chủ động chọn. Thiếu người bán chặn toàn giao dịch, kể cả sản phẩm 0đ. Không nhận tỷ lệ hoa hồng từ client; cố định 5% phần thực thu sản phẩm theo cơ chế cộng dồn hiện có.
+
+Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId giữ người thực hiện; productSellerId/productSellerName và ledger staffId/staffName giữ người bán được xác thực/snapshot. Tách với KTV và tư vấn bán gói; không ảnh hưởng hoa hồng dịch vụ/gói, thanh toán, kho, payroll chốt hoặc dữ liệu cũ. Quyết định này thay phần tự lấy người thao tác trong BR-PRODUCT-COMMISSION-001, chỉ cho giao dịch bán mới, không đổi người bán lịch sử qua khoản thu sau đó.
+
 ## BR-PRODUCT-COMMISSION-001 — 29/11/2026
 
 CONFIRMED: hoa hồng bán mọi sản phẩm = 5% phần thực thu cho sản phẩm, cộng dồn và floor VNĐ; thu lại/retry không ghi trùng. Người bán là OWNER/STAFF đang thực hiện bán từ phiên đã kiểm active/cashier/cùng spa ở backend, không phải người thu nợ sau đó, tư vấn khách hoặc KTV. Tên người hưởng/sản phẩm giữ snapshot. Bao phủ sellProduct, productInvoice, additionalProducts và checkout được hỗ trợ. Tổng bán hàng/lương STAFF/báo cáo gồm PRODUCT_SALE, phân biệt nhãn Bán sản phẩm · 5% với Bán gói. Không hồi tố hoặc sửa lương APPROVED/PAID; giữ quyền và cơ chế ledger điều chỉnh hiện hành.

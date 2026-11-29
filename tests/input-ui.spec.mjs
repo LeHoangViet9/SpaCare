@@ -185,10 +185,39 @@ test('purchased package saves one occurrence without recipient or signature inpu
  expect(saved.values.signature).toBeUndefined();
 });
 
+test('product seller: owner must choose an active seller before saving products',async({page})=>{
+ await page.goto('/repeated-services');
+ await expect(page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();
+ await page.getByRole('button',{name:/^Dầu gội QA/}).click();
+ const seller=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
+ await expect(seller).toHaveValue('');await expect(seller).toHaveAttribute('required','');
+ await expect(seller.locator('option')).toHaveText(['Chọn nhân viên bán sản phẩm…','Kỹ thuật viên An','Kỹ thuật viên Bình']);
+ await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ await expect(page.locator('#saved-cashier')).toHaveText('');
+ await seller.selectOption('2'.repeat(24));await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ const saved=JSON.parse(await page.locator('#saved-cashier').textContent());
+ expect(saved.action).toBe('productInvoice');expect(saved.values.productSellerId).toBe('2'.repeat(24));
+ expect(saved.values.staffId).toBeUndefined();expect(saved.values.rate).toBeUndefined();
+});
+
+test('product seller: staff defaults to self and cashier may choose another active staff',async({page})=>{
+ await page.goto('/repeated-services?staffSeller=1');
+ await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();
+ await page.getByRole('button',{name:/^Dầu gội QA/}).click();
+ const seller=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
+ await expect(seller).toHaveValue('1'.repeat(24));
+ await seller.selectOption('2'.repeat(24));await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.productSellerId).toBe('2'.repeat(24));
+ await page.getByRole('button',{name:'Bỏ sản phẩm',exact:true}).click();
+ await expect(seller).toHaveCount(0);
+});
+
 for(const [mode,item,action]of [['Bán gói mới','Gói dùng sau QA','sellPackage'],['Sản phẩm','Dầu gội QA','productInvoice']])test(`technician requirement: ${action} saves without a technician`,async({page})=>{
  await page.goto('/repeated-services');await page.getByRole('button',{name:mode,exact:true}).click();
  await page.getByRole('button',{name:new RegExp('^'+item)}).click();
  if(action==='sellPackage')await page.getByRole('combobox',{name:'Người tư vấn',exact:true}).selectOption('1'.repeat(24));
+ else await page.getByLabel('Nhân viên bán sản phẩm',{exact:false}).selectOption('2'.repeat(24));
  await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
  const saved=JSON.parse(await page.locator('#saved-cashier').textContent());expect(saved.action).toBe(action);
  expect(saved.values.staffId).toBeUndefined();expect(saved.values.performerId).toBeUndefined();

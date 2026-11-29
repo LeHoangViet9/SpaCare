@@ -1,5 +1,9 @@
 # SpaCare — Mô hình dữ liệu
 
+## Người thao tác và người bán sản phẩm — 29/11/2026
+
+PROPOSED kỹ thuật thực hiện BR-PRODUCT-SELLER-001 CONFIRMED: tái sử dụng Invoice.productSellerId/productSellerName để lưu User được chọn đã xác thực active/role/cùng spa. Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId tiếp tục lấy phiên backend, có thể khác người bán. SaleCommission PRODUCT_SALE.staffId/staffName lấy snapshot người bán trên Invoice, không lấy người thu khoản tiếp theo. Không thêm schema/index/collection hoặc migration/backfill; lịch sử và version tính 5% hiện có giữ nguyên.
+
 ## Snapshot hoa hồng sản phẩm — 29/11/2026
 
 PROPOSED kỹ thuật cho BR-PRODUCT-COMMISSION-001 CONFIRMED: Invoice thêm productSellerId/productSellerName, productCommissionVersion=1 và productCommissionAccrued. Chỉ khởi tạo khi bán mới qua sellProduct/addProducts; không backfill. Product snapshots dùng productItems hoặc các field productId/productName/productUnit/quantity/unitPrice đã có cho bán đơn.

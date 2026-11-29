@@ -2,7 +2,7 @@
 
 Nguồn CONFIRMED: yêu cầu người dùng ngày 29/11/2026; các lựa chọn triển khai bên dưới là PROPOSED kỹ thuật.
 
-- Cố định 5% mọi sản phẩm, không cấu hình theo danh mục. Người bán lấy từ User active trong transaction, là người đang tạo giao dịch bán. OWNER cũng được hưởng hoa hồng nhưng chỉ STAFF tham gia bảng lương theo quy tắc hiện hành.
+- Cố định 5% mọi sản phẩm, không cấu hình theo danh mục. Người bán là User active cùng spa được chọn tường minh trong giao dịch và được backend xác thực. STAFF mặc định mình trên UI; OWNER/cashier có thể chọn người khác. Thiếu lựa chọn chặn lưu. Quyết định chọn người bán mới nhất ngày 29/11/2026 thay cách tự lấy người thao tác; createdBy/creatorName và actorId giữ riêng người thực hiện. OWNER cũng được hưởng hoa hồng nhưng chỉ STAFF tham gia bảng lương theo quy tắc hiện hành.
 - Khi tạo mới, Invoice lưu productSellerId/productSellerName, productCommissionVersion=1/productCommissionAccrued=0. Hóa đơn cũ không có phiên bản không được phát sinh hoa hồng hồi tố, kể cả thu nợ sau triển khai.
 - Gọi P là tổng giá trị dòng sản phẩm, G là tổng giá trị các dòng có giá trên hóa đơn (sản phẩm, dịch vụ, gói; lượt gói 0đ không thêm trọng số). Tiền sản phẩm cộng dồn = floor(netPaid × P / G), target = floor(tiền sản phẩm / 20). G=0 thì target=0. Thu nhiều đợt chỉ ghi delta so với accrued. Nhân/chia bằng BigInt; không đọc số tiền client để quyết định tỷ lệ/người hưởng.
 - netPaid là paid − refunded với hóa đơn chưa điều chỉnh; hóa đơn financialRevision dùng paid vì khoản hoàn/tiền chờ hoàn đã được tách khỏi phần thanh toán. Cọc chưa phân bổ không có hoa hồng; phân bổ hợp lệ vào hóa đơn mới được tính. Thẻ tiền hiện không được thanh toán hóa đơn có sản phẩm, giữ nguyên guard.

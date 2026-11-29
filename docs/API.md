@@ -1,5 +1,11 @@
 # API nội bộ
 
+## productSellerId bắt buộc khi bán sản phẩm — 29/11/2026
+
+PROPOSED contract theo BR-PRODUCT-SELLER-001 CONFIRMED: sellProduct/productInvoice nhận productSellerId; serviceInvoice/invoice nhận cùng field khi additionalProducts có phần tử. checkout đặt productSellerId trong data của action con chứa sản phẩm, không dùng sellerId của gói hoặc staffId KTV. Field là ObjectId, parse optional để không đổi hóa đơn không có sản phẩm; backend bắt buộc lúc bán/thêm sản phẩm và không có fallback người đăng nhập. UI chỉ mặc định chính mình cho STAFF, OWNER phải chọn.
+
+Trong transaction, actor vẫn được kiểm active/role/cashier từ DB; chỉ OWNER/cashier hoặc chính mình được chọn người hưởng, không mở rộng quyền action. User đích phải cùng spa, active=true, role OWNER/STAFF; thiếu lựa chọn trả 400, ID sai định dạng trả validation 400, tham chiếu khác spa/không tồn tại 404, inactive/sai role 409 và thiếu quyền 403. Lỗi rollback hóa đơn/kho/quyền lợi/ledger/audit cùng giao dịch; retry cùng key/người bán trả kết quả cũ, đổi người bán cùng key trả 409. Không nhận productSellerName/rate từ client để lưu/tính; snapshot tên lấy User, rate cố định 5. Các action payment/allocate/reversal không đổi người bán hóa đơn đã lưu.
+
 ## Hoa hồng sản phẩm — 29/11/2026
 
 PROPOSED contract thực hiện BR-PRODUCT-COMMISSION-001: không thêm field tỷ lệ/người hưởng từ client. sellProduct/productInvoice, serviceInvoice.additionalProducts, invoice.additionalProducts khi dùng gói và checkout hiện có tự snapshot người bán từ tài khoản active cùng spa của transaction. payment/splitPayment/allocate và thao tác đảo đồng bộ ledger PRODUCT_SALE theo thực thu cộng dồn; không thêm lineAllocations hoặc sửa paid theo dòng.

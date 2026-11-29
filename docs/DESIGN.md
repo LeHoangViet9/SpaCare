@@ -1,5 +1,9 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Người bán sản phẩm tại Thu ngân — 29/11/2026
+
+PROPOSED kỹ thuật theo BR-PRODUCT-SELLER-001 CONFIRMED: giỏ có sản phẩm hiện select bắt buộc Nhân viên bán sản phẩm, chỉ liệt kê nhân sự active trong danh sách backend cùng spa. STAFF mặc định mình; OWNER/cashier thấy các lựa chọn khác, STAFF thường chỉ thấy mình nhưng không có thêm quyền lưu giao dịch. Không có sản phẩm thì ẩn và không gửi field. Đổi khách/reset giỏ đưa lựa chọn về mặc định. productSellerId gửi ở action chứa sản phẩm cho giỏ riêng/dịch vụ/lượt gói/hỗn hợp gói mới. Backend xác thực và lưu snapshot riêng với người thao tác; ledger/lương/báo cáo dùng snapshot hiện có, không đổi công thức hoặc lịch sử.
+
 ## Hoa hồng sản phẩm — 29/11/2026
 
 PROPOSED kỹ thuật theo BR-PRODUCT-COMMISSION-001 CONFIRMED: dùng SaleCommission.category=PRODUCT_SALE và productItems riêng, tái sử dụng cơ chế payroll/settlement/ledger bù; không tạo tham chiếu serviceId giả. Các dòng hoa hồng hiện tên sản phẩm snapshot và nhãn “Bán sản phẩm · 5%”; dòng gói giữ nhãn riêng. Tổng trên Hoa hồng, Lương và Báo cáo đổi tên thành Hoa hồng bán hàng; bảng kê PDF tách dịch vụ/bán hàng và phân biệt loại ở chi tiết. Tổng không cộng sản phẩm thêm lần nữa vào thực nhận.
