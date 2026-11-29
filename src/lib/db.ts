@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import {assertPreviewDatabase} from './preview-database';
 
 let pending: Promise<typeof mongoose> | undefined;
 
@@ -23,6 +24,8 @@ export function databaseErrorCode(error: unknown): DatabaseErrorCode {
 export async function connect() {
   const uri = process.env.MONGODB_URI;
   if (!uri?.trim()) throw new DatabaseUnavailableError('DB_CONFIG_MISSING');
+  try { assertPreviewDatabase(uri,process.env); }
+  catch { throw new DatabaseUnavailableError('DB_CONFIG_INVALID'); }
   if (mongoose.connection.readyState === 1) return mongoose;
   pending ??= mongoose
     .connect(uri, { serverSelectionTimeoutMS: 8000, autoIndex: false })

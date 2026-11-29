@@ -308,7 +308,11 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     }
     invoice.cancelledTotal=invoice.total;invoice.cancelledAt=now;invoice.cancelledBy=actor.id;invoice.cancelReason=d.reason;
   }
-  const financialChange=d.mode==='VOID'||newTotal!==before.total||receiptChanges.length>0;
+  // Even a metadata edit can normalize legacy gross paid after a refund into
+  // net paid. Persist that semantic transition so later receipts/adjustments
+  // never subtract the same historical refund for a second time.
+  const financialChange=d.mode==='VOID'||newTotal!==before.total||receiptChanges.length>0||
+    after.paid!==before.paid||after.adjustmentCredit!==(before.adjustmentCredit||0);
   const values={total:after.total,paid:after.paid,status:after.status,adjustmentCredit:after.adjustmentCredit,
     ...(financialChange?{financialRevision:(invoice.financialRevision||0)+1}:{}),lastAdjustmentId:adjustmentId,
     ...(balance!.cardReturn?{cardPaid:Math.max(0,(invoice.cardPaid||0)-balance!.cardReturn)}:{})};

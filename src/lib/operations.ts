@@ -1,5 +1,6 @@
 import { syncProductCommission } from './product-commission';
 import { productCommissionTarget } from './product-commission-rules';
+import { openCommissionEarnedAt } from './commission-period';
 import {optionalInvoiceDeadline} from './invoice-deadline';
 import { invoiceDiscount } from './invoice-discount';
 import { ensureGroupedPackageIndex } from './package-invoice-indexes';
@@ -489,9 +490,9 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           for (const share of sharedCommissionDeltas(total, accrued, participants.map((p:any)=>String(p.staffId)))) {
             if (!share.amount) continue;
             const person = participants.find((p:any)=>String(p.staffId)===share.staffId);
-            await create(SharedSaleCommission,{staffId:share.staffId,staffName:person.staffName,serviceId:invoice.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,shareCount:participants.length,amount:share.amount,earnedAt:new Date()});
+            await create(SharedSaleCommission,{staffId:share.staffId,staffName:person.staffName,serviceId:invoice.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,shareCount:participants.length,amount:share.amount,earnedAt:await openCommissionEarnedAt(actor.spaId,share.staffId,session)});
           }
-        } else if (delta) await create(SaleCommission,{staffId:invoice.sellerId,staffName:invoice.sellerName,serviceId:invoice.serviceId || invoice.packageItems?.[0]?.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,amount:delta,earnedAt:new Date()});
+        } else if (delta) await create(SaleCommission,{staffId:invoice.sellerId,staffName:invoice.sellerName,serviceId:invoice.serviceId || invoice.packageItems?.[0]?.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,amount:delta,earnedAt:await openCommissionEarnedAt(actor.spaId,invoice.sellerId,session)});
         invoice.saleCommissionAccrued=total; await invoice.save({session});
       };
       const pendingCommissions = async (staffId: string, month: string, ownerPayrollId?: unknown) => {

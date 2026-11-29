@@ -1,4 +1,5 @@
 import mongoose, { Schema, type Model } from 'mongoose';
+import {publicSpaSlugIndex} from './public-spa-index.ts';
 
 const id = { type: Schema.Types.ObjectId, required: true };
 const optionalId = { type: Schema.Types.ObjectId };
@@ -33,7 +34,7 @@ export const Spa =
       slug: { type: String, trim: true, lowercase: true, match: /^[a-z0-9]+(?:-[a-z0-9]+)*$/, maxlength: 80 },
       active: { type: Boolean, default: false },
       publicEnabled: { type: Boolean, default: false },
-    }).index({ slug: 1 }, { unique: true, partialFilterExpression: { slug: { $type: 'string' } } }),
+    }).index(publicSpaSlugIndex.key, publicSpaSlugIndex.options),
   );
 
 export const User = model(

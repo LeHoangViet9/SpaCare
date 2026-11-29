@@ -1,8 +1,26 @@
 # SpaCare — Mô hình dữ liệu
 
+## Kiểm tra index công khai khi autoIndex=false — 29/11/2026
+
+PROPOSED kỹ thuật: manifest dùng chung `public-spa-index.ts` giữ index `{slug:1}`, unique=true, partial `{slug:{$type:'string'}}` trên Spa. CLI riêng chỉ kiểm tra mặc định; cần SHA-256 URI khớp đích được duyệt, `--apply` và cờ xác nhận mới tạo index thiếu. Phát hiện trùng hoặc options xung đột thì dừng, không tự drop/sync indexes, sửa Spa hay bootstrap user. `db:setup` hiện vẫn tạo index qua allModels nhưng còn các thao tác khác nên không dùng như migration hẹp cho lần phát hành này.
+
+Guard Preview không thêm schema hoặc sửa dữ liệu/URI Production. Không chạy migration lên dữ liệu thật trong audit. Xem [RELEASE_CANDIDATE_AUDIT.md](RELEASE_CANDIDATE_AUDIT.md).
+
+## Kỳ ghi nhận ledger bán hàng mới — 29/11/2026
+
+PROPOSED kỹ thuật: helper commission-period dùng Payroll cùng spa/staff để tìm kỳ chưa APPROVED/PAID cho earnedAt của SaleCommission/SharedSaleCommission mới. Không đổi schema/index hoặc payroll snapshot; không cập nhật earnedAt bút toán cũ. CashEntry.day/Payment và ngày hóa đơn giữ nguyên.
+
+## Cờ revision khi chuẩn hóa số đã trả — 29/11/2026
+
+PROPOSED kỹ thuật: dùng Invoice.financialRevision đã có để đánh dấu cả thay đổi paid/adjustmentCredit trong CORRECT chỉ sửa metadata sau hoàn tiền. Không thêm field/index hoặc backfill. paid của hóa đơn có revision đã loại khoản hoàn trước; không tiếp tục trừ refunded lịch sử khi tính hoa hồng/nguồn tiền.
+
 ## Người thao tác và người bán sản phẩm — 29/11/2026
 
 PROPOSED kỹ thuật thực hiện BR-PRODUCT-SELLER-001 CONFIRMED: tái sử dụng Invoice.productSellerId/productSellerName để lưu User được chọn đã xác thực active/role/cùng spa. Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId tiếp tục lấy phiên backend, có thể khác người bán. SaleCommission PRODUCT_SALE.staffId/staffName lấy snapshot người bán trên Invoice, không lấy người thu khoản tiếp theo. Không thêm schema/index/collection hoặc migration/backfill; lịch sử và version tính 5% hiện có giữ nguyên.
+
+## Công cụ reset Preview — 29/11/2026
+
+Không đổi schema/index hoặc migration. Công cụ local chỉ `$set User.passwordHash/updatedAt` của một OWNER active đã xác minh bằng email cố định trong database Preview được phép; dùng Session.userId/spaId hiện có để thu hồi phiên cùng transaction. Không dùng model hooks/defaults, không ghi audit hoặc dữ liệu ngoài hai collection này. Contract và giới hạn tại [PREVIEW_OWNER_RESET.md](PREVIEW_OWNER_RESET.md).
 
 ## Sửa origin cho Preview — 29/11/2026
 

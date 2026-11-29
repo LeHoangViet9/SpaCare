@@ -69,3 +69,20 @@ test('HTTP errors never log raw secrets and classify expected rejections', async
   assert.equal(JSON.parse(warnings.mock.calls[0].arguments[0]).code, 'DUPLICATE_KEY');
   assert.ok(!JSON.stringify(warnings.mock.calls).includes(secret));
 });
+
+test('Preview rejects a Production target before connecting or reusing a cached connection',async t=>{
+  const saved={uri:process.env.MONGODB_URI,vercelEnv:process.env.VERCEL_ENV,state:mongoose.connection.readyState};
+  const driver=t.mock.method(mongoose,'connect',()=>assert.fail('must reject before driver'));
+  try {
+    process.env.VERCEL_ENV='preview';process.env.MONGODB_URI='mongodb+srv://synthetic:unused@production.invalid/spacare_test';
+    for(const state of [0,1]) {
+      mongoose.connection.readyState=state;
+      await assert.rejects(connect(),error=>error.code==='DB_CONFIG_INVALID'&&!error.message.includes('production.invalid'));
+    }
+    assert.equal(driver.mock.callCount(),0);
+  } finally {
+    mongoose.connection.readyState=saved.state;
+    if(saved.uri===undefined)delete process.env.MONGODB_URI;else process.env.MONGODB_URI=saved.uri;
+    if(saved.vercelEnv===undefined)delete process.env.VERCEL_ENV;else process.env.VERCEL_ENV=saved.vercelEnv;
+  }
+});

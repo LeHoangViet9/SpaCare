@@ -1,10 +1,30 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## Chốt kỹ thuật phát hành Preview/công khai — 29/11/2026
+
+PROPOSED kỹ thuật theo yêu cầu tách môi trường: Preview chỉ kết nối host `spacare-staging.vufhaa2.mongodb.net`/database `spacare_test`, kể cả khi nhầm URI Production vào scope Preview. Không thay kết nối Production hoặc tự chuyển dữ liệu. Cần xác minh tài khoản DB staging không có quyền Production và Vercel cấp đúng VERCEL_ENV; code không chứng minh được hai điều này.
+
+Giữ quy tắc công khai CONFIRMED: slug, active=true và publicEnabled=true; thiếu cờ trả 404. Global unique slug partial string phải được tạo/xác minh trước phát hành do app tắt autoIndex. Không tự cấp slug/bật cờ, giải quyết trùng, backfill hoặc chạy setup/seed trên dữ liệu thật. Runbook và giới hạn cache lịch sử tại [RELEASE_CANDIDATE_AUDIT.md](RELEASE_CANDIDATE_AUDIT.md).
+
+## Bút toán bán hàng sau khi chốt lương — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi trong cơ chế ledger hiện hành: bút toán mới bán gói (một/nhiều người) và sản phẩm cùng dùng kỳ earnedAt đầu tiên từ tháng hiện tại chưa APPROVED/PAID của đúng người/cùng spa. Giữ số tiền, quỹ 5%, chia đều, source/idempotency và thời điểm phiếu tiền; không sửa bảng lương đã chốt. Tránh bút toán âm/dương mới bị kẹt ở tháng đã khóa do payroll chỉ lấy earnedAt trong tháng. Không di chuyển hoặc backfill ledger lịch sử; khoản kẹt đã tồn tại cần đối soát riêng.
+
+## Đối soát sau hoàn tiền khi sửa metadata — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi theo quy tắc thực thu đã CONFIRMED: CORRECT có thể chuyển paid gộp của hóa đơn đã hoàn tiền sang paid sau hoàn ngay cả khi chỉ đổi mô tả/hạn. Nếu paid hoặc adjustmentCredit đổi thì phải ghi financialRevision; các khoản thu/điều chỉnh sau đó không trừ refunded lịch sử thêm lần nữa. Không tạo thu/hoàn, không đổi tỷ lệ 5%, không sửa ledger gốc hoặc payroll đã chốt. Kiểm thử dữ liệu giả tái hiện hoa hồng sản phẩm 18 thay vì 20 trước sửa và 20 sau sửa.
+
 ## BR-PRODUCT-SELLER-001 — Chọn người bán thực tế — 29/11/2026
 
 CONFIRMED: giỏ có sản phẩm bắt buộc chọn người bán. STAFF mặc định chọn chính mình trên UI; OWNER/nhân sự có cashier được chọn người khác. Backend tra lại User cùng spa đang active, role OWNER/STAFF theo nhóm người hưởng hiện có, và kiểm quyền chọn khác; không tin ID/tên/quyền client. Quyền bán sản phẩm vẫn yêu cầu OWNER/cashier như hiện hành, không cấp quyền bán mới cho STAFF thường. OWNER để trống ban đầu để chủ động chọn. Thiếu người bán chặn toàn giao dịch, kể cả sản phẩm 0đ. Không nhận tỷ lệ hoa hồng từ client; cố định 5% phần thực thu sản phẩm theo cơ chế cộng dồn hiện có.
 
 Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId giữ người thực hiện; productSellerId/productSellerName và ledger staffId/staffName giữ người bán được xác thực/snapshot. Tách với KTV và tư vấn bán gói; không ảnh hưởng hoa hồng dịch vụ/gói, thanh toán, kho, payroll chốt hoặc dữ liệu cũ. Quyết định này thay phần tự lấy người thao tác trong BR-PRODUCT-COMMISSION-001, chỉ cho giao dịch bán mới, không đổi người bán lịch sử qua khoản thu sau đó.
+
+## Reset OWNER Preview local — 29/11/2026
+
+CONFIRMED theo yêu cầu người dùng: công cụ local thủ công chỉ host spacare-staging.vufhaa2.mongodb.net/database spacare_test/email owner.preview@example.com; từ chối đích sai, user thiếu/trùng, không OWNER hoặc inactive. Nhập mật khẩu kín và xác nhận; dùng hashPassword hiện có, chỉ đổi passwordHash/updatedAt của user đích và thu hồi session. Không API reset công khai, không tự chạy build/deploy, không đổi db:setup/seed, không chạy trên dữ liệu thật/Production, không log bí mật hoặc dữ liệu user. File môi trường riêng .env.preview.local không commit.
+
+PROPOSED kỹ thuật: chỉ nhận Atlas SRV, TTY local; kiểm lại effective DB/SRV host; native collections trong transaction snapshot/majority, update cùng spa và xóa session cùng spa. Không thay role/active hoặc tự tạo tài khoản. Xem [PREVIEW_OWNER_RESET.md](PREVIEW_OWNER_RESET.md).
 
 ## Nguồn yêu cầu Vercel Preview — 29/11/2026
 

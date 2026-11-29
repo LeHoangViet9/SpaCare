@@ -1,10 +1,28 @@
 # API nội bộ
 
+## Chốt database Preview và phát hành công khai — 29/11/2026
+
+PROPOSED kỹ thuật: trước cả kết nối mới hoặc dùng lại kết nối, `connect` từ chối cấu hình `VERCEL_ENV=preview` không dùng Atlas SRV host staging đã ghim và database `spacare_test`; trả lỗi cấu hình 503 đã làm sạch, không lộ URI. Không thay đường kết nối Production/local. Không sửa biến Vercel qua code. Quyền credentials và scope biến phải kiểm thủ công theo [RELEASE_CANDIDATE_AUDIT.md](RELEASE_CANDIDATE_AUDIT.md).
+
+Không đổi API công khai: slug hợp lệ, spa active/publicEnabled, dịch vụ/sản phẩm cùng spa; URL không slug tiếp tục 404. Index được kiểm/tạo riêng bằng `scripts/public-spa-index.ts`, không chạy trong request/build. Ảnh mới tiếp tục no-store cả thành công/lỗi; cache immutable lịch sử cần xử lý riêng trước phát hành.
+
+## Bán hàng phát sinh khi kỳ lương đã chốt — 29/11/2026
+
+PROPOSED kỹ thuật: payment/allocate/refundPackage/reversal giữ payload/quyền hiện hành; earnedAt của delta hoa hồng bán gói một/nhiều người và sản phẩm mới đi vào kỳ lương đầu tiên còn mở của người hưởng. Không đổi CashEntry.day hoặc số tiền thực thu/hoàn, không sửa payroll APPROVED/PAID. API đọc/xuất hoa hồng tiếp tục lọc tháng earnedAt. Không tự di chuyển bút toán cũ.
+
+## Revision khi đối soát số đã trả sau hoàn — 29/11/2026
+
+PROPOSED kỹ thuật: applyInvoiceAdjustment CORRECT phải tăng financialRevision nếu đối soát làm đổi paid hoặc adjustmentCredit, kể cả total không đổi và content chỉ có metadata. payment/allocate và lần điều chỉnh tiếp theo dùng paid sau hoàn của revision này, không trừ refunded hai lần. Không đổi payload/endpoint/quyền hoặc tạo giao dịch tiền ngoài luồng hiện hành.
+
 ## productSellerId bắt buộc khi bán sản phẩm — 29/11/2026
 
 PROPOSED contract theo BR-PRODUCT-SELLER-001 CONFIRMED: sellProduct/productInvoice nhận productSellerId; serviceInvoice/invoice nhận cùng field khi additionalProducts có phần tử. checkout đặt productSellerId trong data của action con chứa sản phẩm, không dùng sellerId của gói hoặc staffId KTV. Field là ObjectId, parse optional để không đổi hóa đơn không có sản phẩm; backend bắt buộc lúc bán/thêm sản phẩm và không có fallback người đăng nhập. UI chỉ mặc định chính mình cho STAFF, OWNER phải chọn.
 
 Trong transaction, actor vẫn được kiểm active/role/cashier từ DB; chỉ OWNER/cashier hoặc chính mình được chọn người hưởng, không mở rộng quyền action. User đích phải cùng spa, active=true, role OWNER/STAFF; thiếu lựa chọn trả 400, ID sai định dạng trả validation 400, tham chiếu khác spa/không tồn tại 404, inactive/sai role 409 và thiếu quyền 403. Lỗi rollback hóa đơn/kho/quyền lợi/ledger/audit cùng giao dịch; retry cùng key/người bán trả kết quả cũ, đổi người bán cùng key trả 409. Không nhận productSellerName/rate từ client để lưu/tính; snapshot tên lấy User, rate cố định 5. Các action payment/allocate/reversal không đổi người bán hóa đơn đã lưu.
+
+## Reset Preview chỉ bằng CLI local — 29/11/2026
+
+Không thêm endpoint reset mật khẩu. `npm run preview:reset-owner` tải file riêng `.env.preview.local` và chạy script thủ công trong TTY local; không chạy từ ứng dụng/build/deploy/setup/seed. Host/database/email cố định và kiểm active OWNER duy nhất trước ghi; không nhận payload HTTP hoặc tham số đổi đích/mật khẩu. Xem [PREVIEW_OWNER_RESET.md](PREVIEW_OWNER_RESET.md).
 
 ## Origin trên Vercel Preview — 29/11/2026
 

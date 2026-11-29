@@ -84,7 +84,7 @@ test('cash ledger keeps readable columns and scrolls horizontally on narrow scre
 for(const form of ['commercial','cashier'])for(const mode of ['active','error'])test(`retired programs: ${form} ${mode} still allows manual discount without API reads`,async({page})=>{
  await page.goto((form==='commercial'?'/pre-service':'/repeated-services')+'?program='+mode);
  if(form==='commercial')await page.getByRole('combobox',{name:'Dịch vụ',exact:true}).selectOption('c'.repeat(24));
- else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();}
+ else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();await page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true}).selectOption('1'.repeat(24));}
  await expect(page.getByRole('region',{name:'Chương trình giảm giá áp dụng'})).toHaveCount(0);
  await page.getByRole('combobox',{name:'Loại giảm giá',exact:true}).selectOption('PERCENT');
  await page.getByRole('spinbutton',{name:'Phần trăm giảm giá (0–100)',exact:true}).fill('10');
@@ -105,7 +105,7 @@ test('discount program: invoice detail displays the saved historical program',as
 for(const form of ['commercial','cashier'])for(const date of ['','2026-12-01'])test(`invoice deadline: ${form} creation ${date?'with date':'blank'}`,async({page})=>{
  await page.goto(form==='commercial'?'/pre-service':'/repeated-services');
  if(form==='commercial')await page.getByRole('combobox',{name:'Dịch vụ',exact:true}).selectOption('c'.repeat(24));
- else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();}
+ else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();await page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true}).selectOption('1'.repeat(24));}
  const due=page.getByLabel('Hạn thanh toán',{exact:true});await expect(due).toHaveValue('');
  expect(await due.getAttribute('required')).toBeNull();
  if(date)await due.fill(date);
@@ -233,6 +233,20 @@ test('product seller: staff defaults to self and cashier may choose another acti
  expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.productSellerId).toBe('2'.repeat(24));
  await page.getByRole('button',{name:'Bỏ sản phẩm',exact:true}).click();
  await expect(seller).toHaveCount(0);
+});
+
+test('product seller: ordinary staff can only select self in the field',async({page})=>{
+ await page.goto('/repeated-services?staffSeller=plain');
+ await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();
+ await page.getByRole('button',{name:/^Dầu gội QA/}).click();
+ const seller=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
+ await expect(seller).toBeVisible();await expect(seller).toHaveValue('1'.repeat(24));
+ await expect(seller).toHaveAttribute('required','');
+ await expect(seller.locator('option')).toHaveText(['Chọn nhân viên bán sản phẩm…','Kỹ thuật viên An']);
+ // The fixture only captures payloads. Backend tests separately reject sales
+ // by non-cashiers; this assertion grants no new sales permission.
+ await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.productSellerId).toBe('1'.repeat(24));
 });
 
 for(const [mode,item,action]of [['Bán gói mới','Gói dùng sau QA','sellPackage'],['Sản phẩm','Dầu gội QA','productInvoice']])test(`technician requirement: ${action} saves without a technician`,async({page})=>{
