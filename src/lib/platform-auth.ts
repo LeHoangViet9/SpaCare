@@ -8,6 +8,7 @@ import { platformEmail, assertPlatformRole } from './platform-rules';
 import { ensure } from './rules';
 import { z } from 'zod';
 import { assertWritesAllowed } from './write-freeze';
+import { logPlatformLoginFailure, type PlatformLoginStage } from './platform-login-diagnostics';
 
 export const PLATFORM_COOKIE = 'spacare_platform_session';
 export type PlatformActor = { id: string; name: string; role: 'PLATFORM_ADMIN' };
@@ -29,18 +30,28 @@ export async function platformActor() {
 export async function platformLogin(raw: unknown) {
   assertWritesAllowed();
   const input = login.parse(raw);
-  await connect();
-  const key = hash(`platform:${input.email}:${Math.floor(Date.now() / 900000)}`);
-  const attempt = await LoginAttempt.findOneAndUpdate({ key }, { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(Date.now() + 1800000) } }, { upsert: true, returnDocument: 'after' });
-  ensure(attempt.count <= 10, 'Thử đăng nhập quá nhiều. Vui lòng chờ 15 phút.', 429);
-  const user = await PlatformAdmin.findOne({ email: input.email }).select('+passwordHash');
-  const valid = verifyPassword(input.password, user?.passwordHash || dummyHash);
-  ensure(valid && user?.active && user.role === 'PLATFORM_ADMIN', 'Email hoặc mật khẩu không đúng.', 401);
-  const token = randomBytes(32).toString('hex'), expiresAt = new Date(Date.now() + 3600000);
-  await mongoose.connection.transaction(async session => {
-    const current = await PlatformAdmin.findOneAndUpdate({ _id: user._id, active: true, role: 'PLATFORM_ADMIN' }, { $inc: { revision: 1 } }, { session });
-    assertPlatformRole(current);
-    await PlatformSession.create([{ adminId: user._id, tokenHash: hash(token), expiresAt }], { session });
-  });
-  return { token, expiresAt };
+  let stage: PlatformLoginStage = 'connect_db';
+  try {
+    await connect();
+    const key = hash(`platform:${input.email}:${Math.floor(Date.now() / 900000)}`);
+    stage = 'write_login_attempt';
+    const attempt = await LoginAttempt.findOneAndUpdate({ key }, { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(Date.now() + 1800000) } }, { upsert: true, returnDocument: 'after' });
+    ensure(attempt.count <= 10, 'Thử đăng nhập quá nhiều. Vui lòng chờ 15 phút.', 429);
+    stage = 'find_platform_admin';
+    const user = await PlatformAdmin.findOne({ email: input.email }).select('+passwordHash');
+    stage = 'verify_password';
+    const valid = verifyPassword(input.password, user?.passwordHash || dummyHash);
+    ensure(valid && user?.active && user.role === 'PLATFORM_ADMIN', 'Email hoặc mật khẩu không đúng.', 401);
+    stage = 'create_platform_session';
+    const token = randomBytes(32).toString('hex'), expiresAt = new Date(Date.now() + 3600000);
+    await mongoose.connection.transaction(async session => {
+      const current = await PlatformAdmin.findOneAndUpdate({ _id: user._id, active: true, role: 'PLATFORM_ADMIN' }, { $inc: { revision: 1 } }, { session });
+      assertPlatformRole(current);
+      await PlatformSession.create([{ adminId: user._id, tokenHash: hash(token), expiresAt }], { session });
+    });
+    return { token, expiresAt };
+  } catch (error) {
+    logPlatformLoginFailure(stage, error);
+    throw error;
+  }
 }

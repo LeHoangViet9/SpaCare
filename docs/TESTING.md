@@ -805,3 +805,9 @@ Cập nhật theo phản hồi kéo ngang quá dài: lịch hẹn gộp thành 6
 | TC-WIDTH-02 | Mở Thao tác trên lịch và hóa đơn, dùng chuột và bàn phím | Đủ nút hiện có; chọn mở đúng form; menu không bị cắt ở cạnh panel | Not Run |
 | TC-WIDTH-03 | Mở Chi tiết, xem gói/lý do/ghi chú, bấm mã hóa đơn/lịch | Thông tin không bị mất và liên kết vẫn hoạt động | Not Run |
 | TC-WIDTH-04 | Thử tên khách/dịch vụ/email dài và chuyển về 390px | Không kéo giãn toàn trang; mobile vẫn đọc được thẻ và thao tác | Not Run |
+
+# Chẩn đoán đăng nhập nền tảng — 30/11/2026
+
+`tests/platform-login-diagnostics.test.mjs` chạy fixture qua model doubles, không kết nối DB hoặc đọc env file. Giả lập lỗi ở cả sáu giai đoạn, cả kiểm lại admin và ghi session trong transaction; đối chiếu mã HTTP 200/400/401/403/409/429/500/503, cookie/cache và việc chuyển tiếp đúng lỗi gốc. Kiểm log chỉ có tên stage/mã cố định, không chứa email, password, passwordHash, URI, cookie/token, message, stack hoặc cause; kiểm fallback khi đọc thuộc tính lỗi thất bại và khi log sink ném lỗi. Không thay thế integration MongoDB hoặc xác nhận nguyên nhân lỗi môi trường thực tế.
+
+Kết quả tại worktree `outputs/spa-admin`, nhánh `feature/platform-spa-admin`: kiểm thử liên quan 7/7 PASS; `npm test` 294/294 PASS; `npm run typecheck` PASS; `npm run build` PASS (cảnh báo middleware → proxy hiện có). `npm run test:integration` BLOCKED [DOCKER_CLI], chưa chạy kiểm thử MongoDB. Không thay dữ liệu/biến môi trường Production, không stage/commit/push/merge/deploy.
