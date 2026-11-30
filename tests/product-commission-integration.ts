@@ -9,6 +9,7 @@ import {commissionExport} from '../src/lib/export-read';
 import {readReport} from '../src/lib/report-read';
 import {workspaceQuery} from '../src/lib/workspace-query';
 import {spaDay} from '../src/lib/rules';
+import {readInvoice} from '../src/lib/invoice-read';
 
 // Only invoked by the integration harness after its spacare_test safety checks.
 export async function productCommissionIntegration(extraSpaIds:mongoose.Types.ObjectId[]) {
@@ -98,4 +99,30 @@ export async function productCommissionIntegration(extraSpaIds:mongoose.Types.Ob
   assert.equal(lateRows.reduce((n,r)=>n+r.amount,0),25);
   assert.ok(lateRows.filter(r=>String(r.staffId)===seller.id).every(r=>spaDay(r.earnedAt).slice(0,7)>month));
   assert.equal(JSON.stringify(await Payroll.findOne({spaId,_id:draft.id}).lean()),locked);
+  // Explicit release acceptance: 50,000 VND, selected seller != invoice creator,
+  // one receipt/ledger on retry, and exactly one contribution to reports/payroll.
+  const releaseSeller=await User.create({spaId,name:'Release selected seller',role:'STAFF',active:true,passwordHash:'unused synthetic hash'});
+  const beforeStock=(await Product.findOne({spaId,_id:products[0]._id}))!.stock;
+  const releaseBill=await call('productInvoice',{customerId,productSellerId:String(releaseSeller._id),items:[{productId:String(products[0]._id),quantity:1,unitPrice:50000}]});
+  const releaseKey=randomUUID(),releasePayment={invoiceId:releaseBill.id,...pay(50000)};
+  await call('payment',releasePayment,releaseKey);await call('payment',releasePayment,releaseKey);
+  assert.equal(await sum(releaseBill.id),2500);
+  assert.equal(await SaleCommission.countDocuments({spaId,invoiceId:releaseBill.id,category:'PRODUCT_SALE'}),1);
+  assert.equal(await Payment.countDocuments({spaId,invoiceId:releaseBill.id}),1);
+  const detail=await readInvoice(actor,releaseBill.id);
+  assert.equal(detail.invoice.total,50000);assert.equal(detail.invoice.paid,50000);
+  assert.equal(String(detail.invoice.createdBy),actor.id);
+  assert.equal(String(detail.invoice.productSellerId),String(releaseSeller._id));
+  assert.equal(detail.invoice.productSellerName,'Release selected seller');
+  const releaseReport=await readReport(actor,workspaceQuery(new URLSearchParams({section:'reports',from:day,to:day})));
+  assert.equal(releaseReport.employees.find((row:any)=>String(row._id)===String(releaseSeller._id))?.saleCommission,2500);
+  const releasePayroll=await readPayroll(actor,payrollQuery(new URLSearchParams({month,view:'commission',employee:String(releaseSeller._id)})));
+  assert.equal(releasePayroll.summary.productCommission,2500);assert.equal(releasePayroll.summary.saleCommission,2500);
+  const releaseExport=await commissionExport(actor,month,String(releaseSeller._id));
+  assert.equal(releaseExport.tables[0].rows.at(-1)?.[2],'2.500 đ');
+  const releaseReceipt=(await Payment.findOne({spaId,invoiceId:releaseBill.id}))!;
+  const reverseKey=randomUUID(),reverseData={id:String(releaseReceipt.receiptId),reason:'Synthetic release reversal'};
+  await call('reverseCash',reverseData,reverseKey);await call('reverseCash',reverseData,reverseKey);
+  assert.equal(await sum(releaseBill.id),0);
+  assert.equal((await Product.findOne({spaId,_id:products[0]._id}))!.stock,beforeStock-1);
 }
