@@ -92,12 +92,18 @@ window.fetch=async(input:any,options:any)=>{
   (window as any).__programRequests++;throw new Error('Retired program API must not be called');
  }
  if (cleanupPreview && String(input).startsWith('/api/payroll?')) {
-  const rows = [
+  const commissionLayout=new URLSearchParams(location.search).has('commissionLayout');
+  const rows = (commissionLayout ? [
+   {_id:'product-commission',invoiceId:id,sourceId:'d'.repeat(18)+'02f675',category:'PRODUCT_SALE',sourceType:'PRODUCT_PAYMENT',productItems:[{name:'SYNTHETIC Product 1'}],amount:2500,customerName:'Khách kiểm thử',customerPhone:'0900000000'},
+   {_id:'shared-commission',invoiceId:customer,sourceId:service,category:'PACKAGE_SALE',shareCount:2,serviceName:'Gói chăm sóc da',inDraft:true,amount:25000,customerName:'Khách kiểm thử'},
+   {_id:'settled-commission',sourceId:service,serviceName:'Chăm sóc da đã chốt',payrollId:'payroll-1',payrollStatus:'PAID',payrollMonth:'2026-10',amount:10000},
+   {_id:'product-adjustment',invoiceId:id,sourceId:'e'.repeat(24),category:'PRODUCT_SALE',sourceType:'PRODUCT_INVOICE_ADJUSTMENT',productItems:[{name:'Dầu gội chăm sóc tóc với tên sản phẩm dài để kiểm tra xuống dòng trên điện thoại'},{name:'Sản phẩm thứ hai'}],payrollId:'payroll-2',payrollStatus:'APPROVED',payrollMonth:'2026-10',amount:-1250},
+  ] : [
    {_id:'commission-1', invoiceId:id, sourceId:service, serviceName:'Dịch vụ chưa vào lương', amount:10000},
    {_id:'commission-2', invoiceId:customer, sourceId:service, category:'PACKAGE_SALE', serviceName:'Bán gói trong bản nháp', inDraft:true, amount:50000},
    {_id:'commission-3', sourceId:service, serviceName:'Dịch vụ đã chốt', payrollId:'payroll-1', payrollStatus:'PAID', payrollMonth:'2026-10', amount:10000},
-  ].map(row=>({...row,staffName:'Nhân viên A',earnedAt:'2026-10-23T05:00:00Z'}));
-  return Response.json({rows,services:[],people:[],page:1,total:rows.length,summary:{serviceCommission:20000,saleCommission:50000,commission:70000,sessions:2,unsettled:60000}});
+  ]).map(row=>({...row,staffName:'Nhân viên A',earnedAt:'2026-10-23T05:00:00Z'}));
+  return Response.json({rows,services:[],people:[],page:1,total:rows.length,summary:commissionLayout?{serviceCommission:10000,saleCommission:26250,commission:36250,sessions:1,unsettled:27500}:{serviceCommission:20000,saleCommission:50000,commission:70000,sessions:2,unsettled:60000}});
  }
  if (cleanupPreview && String(input).startsWith('/api/cash-cards?')) {
   const cards = ['PURCHASE','GIFT'].map((origin,index)=>({_id:String(index+1).repeat(24),customerId:customer,customerName:'Khách minh họa',customerPhone:'0900000000',amount:800000,balance:400000,origin,createdAt:'2026-10-23T05:00:00Z',...(origin==='GIFT'?{sourceInvoiceId:id}:{})}));
