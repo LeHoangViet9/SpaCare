@@ -2310,3 +2310,17 @@ label textarea { margin-top: 8px; }
 .invoice-content-comparison section { min-width:0; padding:10px; background:#f6f8f7; border-radius:8px; }
 .invoice-content-comparison ul { padding-left:18px; }
 @media (max-width:600px) { .invoice-content-comparison { grid-template-columns:1fr; } }
+/* Mobile product cards: scope to products, leaving payroll and desktop unchanged. */
+@media (max-width: 700px) {
+  .payroll-people > article.product-card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; }
+  .product-card > .product-image-wrap { grid-column: 1; grid-row: 1; width: 72px; height: 72px; }
+  .product-card .product-thumb { object-fit: contain; }
+  .product-card > .product-card-body { display: contents; }
+  .product-card .product-card-top { grid-column: 2; grid-row: 1; min-width: 0; }
+  .product-card:not(:has(> .product-image-wrap)) .product-card-top { grid-column: 1 / -1; }
+  .product-card .product-card-top > div { min-width: 0; max-width: 100%; }
+  .product-card .product-card-top strong, .product-card .product-meta { overflow-wrap: anywhere; }
+  .product-card-body > .product-origin-dates, .product-card-body > .product-description, .product-card-body > .actions { grid-column: 1 / -1; min-width: 0; }
+  .product-card-body > .actions { flex-wrap: wrap; }
+  .product-card-body > .actions > button { min-width: 44px; min-height: 44px; white-space: normal; }
+}
