@@ -90,6 +90,7 @@ assert.equal(req.preview.reconciliation.commissionChanges[0].category,'PRODUCT_S
 const beforeFail=clone(state);fail='Audit';await assert.rejects(call('applyInvoiceAdjustment',req.data,req.key),/INJECTED_Audit/);fail='';assert.deepEqual(state,beforeFail);
 await call('applyInvoiceAdjustment',req.data,req.key);await call('applyInvoiceAdjustment',req.data,req.key);assert.equal(total(sold.id),0);
 assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
+
 assert.ok(ledger(sold.id).filter(r=>r.sourceType==='PRODUCT_INVOICE_ADJUSTMENT').every(r=>spaDay(new Date(r.earnedAt)).slice(0,7)>payroll.month));
 // Refund of the excess credit does not subtract commission a second time.
 await call('refundInvoiceAdjustment',{id:sold.id,expectedUpdatedAt:current({_id:sold.id}).updatedAt,amount:10,method:'CASH',reason:'Real refund',receivedConfirmation:true});assert.equal(total(sold.id),0);
@@ -175,3 +176,35 @@ const separate=await operate(actor,'checkout',{customerId:customer,actions:[
 ],payments:[{amount:1000,method:'CASH',receivedConfirmation:true,receivedOn:spaDay()}]},randomUUID());
 assert.equal(total(separate.id),20);assert.equal(ledger(separate.id)[0].staffId,tech);
 assert.equal(state.SaleCommission.find(r=>r.invoiceId===separate.id&&r.category==='PACKAGE_SALE').staffId,owner);
+// A metadata correction after a real refund normalizes legacy gross paid into
+// net paid. Mark that transition as financial or the next payment subtracts the
+// same historical refund again when calculating both sales commissions.
+const refundedSale=await call('checkout',{customerId:customer,actions:[
+  {action:'productInvoice',data:{items:[{productId:product._id,quantity:1,unitPrice:400}]}},
+  {action:'sellPackage',data:{templateId:template._id}},
+],payments:[{amount:1000,method:'CASH',receivedConfirmation:true,receivedOn:spaDay()}]});
+await call('refundPackage',{invoiceId:refundedSale.id,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic actual refund'});
+req=await commit({...payload(current({_id:refundedSale.id}),'CORRECT',1000),content:{description:'Corrected metadata after refund'}});
+await call('applyInvoiceAdjustment',req.data);
+assert.equal(current({_id:refundedSale.id}).paid,900);
+await call('payment',{invoiceId:refundedSale.id,amount:100,method:'CASH',receivedConfirmation:true});
+assert.equal(total(refundedSale.id),20,'historical refund must not be subtracted twice');
+assert.equal(current({_id:refundedSale.id}).financialRevision,1,'normalizing refunded money must use net paid semantics');
+// Package sale/refund deltas must also reach the next open payroll period.
+const latePackage=await call('sellPackage',{customerId:customer,templateId:template._id,sellerId:tech});
+await call('payment',{invoiceId:latePackage.invoiceId,amount:600,method:'CASH',receivedConfirmation:true});
+await call('refundPackage',{invoiceId:latePackage.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic post-settlement refund'});
+const lateRows=state.SaleCommission.filter(r=>r.invoiceId===latePackage.invoiceId&&r.category==='PACKAGE_SALE');
+assert.equal(lateRows.reduce((sum,row)=>sum+row.amount,0),25);
+assert.ok(lateRows.some(row=>row.amount===-5));
+assert.ok(lateRows.every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)>payroll.month));
+assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
+
+const openSeller=add(User,{name:'Synthetic open-period seller',role:'STAFF',active:true});
+const sharedLate=await call('sellPackage',{customerId:customer,templateId:template._id,participantIds:[tech,openSeller._id]});
+await call('payment',{invoiceId:sharedLate.invoiceId,amount:600,method:'CASH',receivedConfirmation:true});
+await call('refundPackage',{invoiceId:sharedLate.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic shared post-settlement refund'});
+const sharedLateRows=state.SharedSaleCommission.filter(r=>r.invoiceId===sharedLate.invoiceId);
+assert.equal(sharedLateRows.reduce((sum,row)=>sum+row.amount,0),25);
+assert.ok(sharedLateRows.filter(row=>row.staffId===tech).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)>payroll.month));
+assert.ok(sharedLateRows.filter(row=>row.staffId===openSeller._id).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)===payroll.month));

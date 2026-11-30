@@ -1,5 +1,13 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## Bút toán bán hàng sau khi chốt lương — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi trong cơ chế ledger hiện hành: bút toán mới bán gói (một/nhiều người) và sản phẩm cùng dùng kỳ earnedAt đầu tiên từ tháng hiện tại chưa APPROVED/PAID của đúng người/cùng spa. Giữ số tiền, quỹ 5%, chia đều, source/idempotency và thời điểm phiếu tiền; không sửa bảng lương đã chốt. Tránh bút toán âm/dương mới bị kẹt ở tháng đã khóa do payroll chỉ lấy earnedAt trong tháng. Không di chuyển hoặc backfill ledger lịch sử; khoản kẹt đã tồn tại cần đối soát riêng.
+
+## Đối soát sau hoàn tiền khi sửa metadata — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi theo quy tắc thực thu đã CONFIRMED: CORRECT có thể chuyển paid gộp của hóa đơn đã hoàn tiền sang paid sau hoàn ngay cả khi chỉ đổi mô tả/hạn. Nếu paid hoặc adjustmentCredit đổi thì phải ghi financialRevision; các khoản thu/điều chỉnh sau đó không trừ refunded lịch sử thêm lần nữa. Không tạo thu/hoàn, không đổi tỷ lệ 5%, không sửa ledger gốc hoặc payroll đã chốt. Kiểm thử dữ liệu giả tái hiện hoa hồng sản phẩm 18 thay vì 20 trước sửa và 20 sau sửa.
+
 ## BR-PRODUCT-SELLER-001 — Chọn người bán thực tế — 29/11/2026
 
 CONFIRMED: giỏ có sản phẩm bắt buộc chọn người bán. STAFF mặc định chọn chính mình trên UI; OWNER/nhân sự có cashier được chọn người khác. Backend tra lại User cùng spa đang active, role OWNER/STAFF theo nhóm người hưởng hiện có, và kiểm quyền chọn khác; không tin ID/tên/quyền client. Quyền bán sản phẩm vẫn yêu cầu OWNER/cashier như hiện hành, không cấp quyền bán mới cho STAFF thường. OWNER để trống ban đầu để chủ động chọn. Thiếu người bán chặn toàn giao dịch, kể cả sản phẩm 0đ. Không nhận tỷ lệ hoa hồng từ client; cố định 5% phần thực thu sản phẩm theo cơ chế cộng dồn hiện có.

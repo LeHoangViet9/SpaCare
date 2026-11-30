@@ -68,4 +68,34 @@ export async function productCommissionIntegration(extraSpaIds:mongoose.Types.Ob
   assert.equal(await sum(sale.id),0);assert.equal(JSON.stringify(await Payroll.findOne({spaId,_id:draft.id}).lean()),locked);
   const compensation=(await SaleCommission.findOne({spaId,invoiceId:sale.id,sourceType:'PRODUCT_INVOICE_ADJUSTMENT'}))!;
   assert.ok(spaDay(compensation.earnedAt).slice(0,7)>month);
+  // Metadata-only correction after a refund must persist the transition from
+  // legacy gross paid to net paid before collecting the outstanding balance.
+  await call('refundPackage',{invoiceId:mixed.id,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic refund before metadata correction'});
+  const refunded=(await Invoice.findOne({spaId,_id:mixed.id}))!;
+  const metadataInput={id:mixed.id,expectedUpdatedAt:refunded.updatedAt.toISOString(),mode:'CORRECT',total:refunded.total,
+    content:{description:'Synthetic corrected description'},reason:'Synthetic metadata after refund'};
+  const metadataPreview=await call('previewInvoiceAdjustment',metadataInput);
+  const adjustmentKey=randomUUID(),adjustmentData={...metadataInput,confirmed:true,expectedPreview:metadataPreview.previewToken};
+  const adjusted=await call('applyInvoiceAdjustment',adjustmentData,adjustmentKey);
+  assert.deepEqual(await call('applyInvoiceAdjustment',adjustmentData,adjustmentKey),adjusted);
+  const receiptKey=randomUUID(),receiptData={invoiceId:mixed.id,...pay(100)};
+  const receipt=await call('payment',receiptData,receiptKey);
+  assert.deepEqual(await call('payment',receiptData,receiptKey),receipt);
+  assert.equal(await sum(mixed.id),20);assert.equal(await sum(mixed.id,'PACKAGE_SALE'),30);
+  assert.equal((await Invoice.findOne({spaId,_id:mixed.id}))!.financialRevision,1);
+  const lateSingle=await call('sellPackage',{customerId,templateId:String(template._id),sellerId:seller.id});
+  await call('payment',{invoiceId:lateSingle.invoiceId,...pay(600)});
+  await call('refundPackage',{invoiceId:lateSingle.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic single settled-period refund'});
+  const singleRows=await SaleCommission.find({spaId,invoiceId:lateSingle.invoiceId,category:'PACKAGE_SALE'}).lean();
+  assert.equal(singleRows.reduce((n,r)=>n+r.amount,0),25);
+  assert.equal(singleRows.length,2);
+  assert.ok(singleRows.every(r=>spaDay(r.earnedAt).slice(0,7)>month));
+  const latePackage=await call('sellPackage',{customerId,templateId:String(template._id),participantIds:[seller.id,actor.id]});
+  await call('payment',{invoiceId:latePackage.invoiceId,...pay(600)});
+  await call('refundPackage',{invoiceId:latePackage.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic settled-period package refund'});
+  const {SharedSaleCommission}=await import('../src/lib/models');
+  const lateRows=await SharedSaleCommission.find({spaId,invoiceId:latePackage.invoiceId}).lean();
+  assert.equal(lateRows.reduce((n,r)=>n+r.amount,0),25);
+  assert.ok(lateRows.filter(r=>String(r.staffId)===seller.id).every(r=>spaDay(r.earnedAt).slice(0,7)>month));
+  assert.equal(JSON.stringify(await Payroll.findOne({spaId,_id:draft.id}).lean()),locked);
 }

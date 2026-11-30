@@ -1,5 +1,13 @@
 # SpaCare — Mô hình dữ liệu
 
+## Kỳ ghi nhận ledger bán hàng mới — 29/11/2026
+
+PROPOSED kỹ thuật: helper commission-period dùng Payroll cùng spa/staff để tìm kỳ chưa APPROVED/PAID cho earnedAt của SaleCommission/SharedSaleCommission mới. Không đổi schema/index hoặc payroll snapshot; không cập nhật earnedAt bút toán cũ. CashEntry.day/Payment và ngày hóa đơn giữ nguyên.
+
+## Cờ revision khi chuẩn hóa số đã trả — 29/11/2026
+
+PROPOSED kỹ thuật: dùng Invoice.financialRevision đã có để đánh dấu cả thay đổi paid/adjustmentCredit trong CORRECT chỉ sửa metadata sau hoàn tiền. Không thêm field/index hoặc backfill. paid của hóa đơn có revision đã loại khoản hoàn trước; không tiếp tục trừ refunded lịch sử khi tính hoa hồng/nguồn tiền.
+
 ## Người thao tác và người bán sản phẩm — 29/11/2026
 
 PROPOSED kỹ thuật thực hiện BR-PRODUCT-SELLER-001 CONFIRMED: tái sử dụng Invoice.productSellerId/productSellerName để lưu User được chọn đã xác thực active/role/cùng spa. Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId tiếp tục lấy phiên backend, có thể khác người bán. SaleCommission PRODUCT_SALE.staffId/staffName lấy snapshot người bán trên Invoice, không lấy người thu khoản tiếp theo. Không thêm schema/index/collection hoặc migration/backfill; lịch sử và version tính 5% hiện có giữ nguyên.
