@@ -24,3 +24,11 @@ await assert.rejects(commissionExport({...owner,role:'STAFF'},'2026-10','c'.repe
 await assert.rejects(commissionExport({...owner,role:'CUSTOMER'},'2026-10',''),(e:any)=>e.status===403);
 await assert.rejects(commissionExport(owner,'invalid',''));
 mock.restoreAll();
+mock.method(Commission,'aggregate',async()=>[
+  {staffId:owner.id,staffName:'Snapshot seller',category:'PRODUCT_SALE',productItems:[{name:'Snapshot product'}],amount:50,earnedAt:new Date('2026-10-23T00:00:00Z')},
+  {staffId:owner.id,staffName:'Snapshot seller',category:'PRODUCT_SALE',productItems:[{name:'Snapshot product'}],amount:-20,earnedAt:new Date('2026-10-23T00:00:00Z')},
+]);
+const productExport=await commissionExport(owner,'2026-10','');
+assert.deepEqual(productExport.tables[0].rows[0].slice(1).map(s=>s.replace(/[^\d-]/g,'')),['0','30','30']);
+assert.match(String(productExport.tables[1].rows[0][2]),/Bán sản phẩm · 5%: Snapshot product/);
+mock.restoreAll();

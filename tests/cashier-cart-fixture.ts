@@ -53,13 +53,17 @@ assert.equal(services[0].lineId,secondLineId);
 assert.throws(()=>addServiceItem(Array.from({length:30},(_,i)=>({_id:String(i),price:100})),{_id:'s-max',price:100}),/30/);
 
 const packages=[{_id:'g1',total:'500',startsOn:'2026-10-25',gifts:[]},{_id:'g2',total:'600',startsOn:'2026-10-25',gifts:[]}];
-const base={customerId:'c',services:[],sessions:[],products,packages,staffId:'s',participantIds:['s'],dueDate:'2026-10-25'};
+const base={productSellerId:'product-seller',customerId:'c',services:[],sessions:[],products,packages,staffId:'s',participantIds:['s'],dueDate:'2026-10-25'};
 const actions=cashierActions(base);
+assert.equal(actions[0].data.productSellerId,'product-seller');
+assert.throws(()=>cashierActions({...base,productSellerId:undefined}),/Chọn nhân viên bán sản phẩm/);
 assert.deepEqual(actions.map(row=>row.action),['productInvoice','sellPackage','sellPackage']);
 assert.equal(actions[0].data.items.length,2);
 assert.ok(actions.every(row=>row.data.customerId==='c'));
 const mixed=cashierActions({...base,services:[{_id:'s1',total:'100',performerId:'s'}],sessions:[{_id:'t1',serviceId:'s1',remaining:3,performerId:'s'}]});
 assert.equal(mixed[0].action,'invoice');assert.equal(mixed[0].data.additionalProducts.length,2);
+assert.equal(mixed[0].data.productSellerId,'product-seller');
+assert.equal(cashierActions({...base,services:[{_id:'s1',total:'100',performerId:'s'}],products:[],packages:[]})[0].data.productSellerId,undefined);
 assert.equal(mixed[0].data.additionalServices.length,1);assert.equal(mixed[0].data.treatments[0].remainingBefore,3);
 assert.equal(mixed[0].data.signature,undefined,'signature remains optional');
 const staleRecipientCart=cashierActions({...base,products:[],packages:[],sessions:[

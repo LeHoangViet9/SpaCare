@@ -64,7 +64,7 @@ export default function PayrollPanel({ user, section, today, refreshKey, onOpen,
       {owner && section === 'commission' && <button type="button" aria-pressed={employee === user.id} onClick={() => { setEmployee(user.id); setPage(1); }}>Hoa hồng của tôi</button>}
     </div>{section === 'commission' && <PdfExport endpoint={'/api/payroll/export?' + new URLSearchParams({ month, employee }).toString()} />}</section>
     {error && <div className="alert error" role="alert">{error} <button onClick={() => setRetry(n => n + 1)}>Thử lại</button></div>}
-    {section === 'commission' && <div className="profile-summary"><div><small>Hoa hồng dịch vụ</small><strong>{loading ? "…" : money(data?.summary.serviceCommission)}</strong></div><div><small>Hoa hồng bán gói 5%</small><strong>{loading ? "…" : money(data?.summary.saleCommission)}</strong></div><div><small>Hoa hồng trong tháng</small><strong>{loading ? '…' : money(data?.summary.commission)}</strong></div><div><small>Ca / buổi dịch vụ ghi nhận</small><strong>{loading ? '…' : data?.summary.sessions || 0}</strong></div><div><small>Chưa chốt lương (gồm nháp)</small><strong>{loading ? '…' : money(data?.summary.unsettled)}</strong></div></div>}
+    {section === 'commission' && <div className="profile-summary"><div><small>Hoa hồng dịch vụ</small><strong>{loading ? "…" : money(data?.summary.serviceCommission)}</strong></div><div><small>Hoa hồng bán hàng 5%</small><strong>{loading ? "…" : money(data?.summary.saleCommission)}</strong></div><div><small>Hoa hồng trong tháng</small><strong>{loading ? '…' : money(data?.summary.commission)}</strong></div><div><small>Ca / buổi dịch vụ ghi nhận</small><strong>{loading ? '…' : data?.summary.sessions || 0}</strong></div><div><small>Chưa chốt lương (gồm nháp)</small><strong>{loading ? '…' : money(data?.summary.unsettled)}</strong></div></div>}
     <section className={section === 'salary' ? 'salary-frame-content' : 'panel panel-padded'}>{section !== 'salary' && <h3>Chi tiết hoa hồng</h3>}
       {loading ? <p role="status">Đang tải…</p> : !data?.rows.length ? <p>{section === 'salary' ? 'Chưa có nhân viên phù hợp trong tháng này.' : 'Chưa có bản ghi trong tháng này.'}</p> : section === 'salary' ? <SalaryTable rows={data.rows} owner={owner}
         onEdit={r => editPayroll(people.find(p => p._id === r.staffId) || { _id: r.staffId, name: r.staffName }, r.status === 'NOT_CREATED' ? undefined : r)}
@@ -75,14 +75,25 @@ export default function PayrollPanel({ user, section, today, refreshKey, onOpen,
  {key:'mode',label:'Cách tính lương',options:[['NONE','Lương tháng, không tự khấu trừ'],['DAILY','Theo ngày công (cấu hình lịch sử)']]},
 ],{staffId:p._id,...(p.salaryPolicy || {standardDays:26,paidLeaveDays:0,mode:'NONE'})},'Các giá trị ban đầu chỉ là gợi ý. Chủ spa lưu mới áp dụng. Luồng mới chỉ ghi nghỉ và giữ lương tháng. Công thức DAILY cũ dựa vào ngày công, chưa áp dụng thành công thức giảm chỉ theo ngày nghỉ; chủ spa đối soát khấu trừ có lý do khi chốt kỳ.')}>Chính sách lương</button></div></details>:null;}}
         onApprove={r => onOpen('Duyệt bảng lương', 'approvePayroll', [], { id: r._id, expectedTotal: r.total }, `${r.staffName} · ${r.month} · ${money(r.total)}. Bao gồm hoa hồng trong bảng. Duyệt khóa số liệu; chưa ghi chi tiền.`)}
-        onPay={pay} /> : <div className="payroll-records">{data.rows.map((r: Row) => <article key={r._id} className="payroll-record">
-          <div className="section-head"><strong>{r.serviceName}</strong><strong className={r.amount<0?'negative':'positive'}>{money(r.amount)}</strong></div>
-          <p>{r.staffName} · {new Date(r.earnedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
-          <p>Khách hàng: <strong>{r.customerName || 'Chưa ghi nhận'}</strong>{r.customerPhone && <> · <span>{r.customerPhone}</span></>}</p>
-          <small>{r.sourceType === 'INVOICE_ADJUSTMENT' ? 'Điều chỉnh hóa đơn · giữ ledger gốc' : r.category === 'PACKAGE_SALE' ? (r.shareCount > 1 ? `Bán gói · chia đều 5% / ${r.shareCount} người` : 'Bán gói 5%') : r.sourceType === 'TREATMENT_USE' ? 'Buổi liệu trình' : 'Dịch vụ lẻ'} · #{String(r.sourceId).slice(-6)}</small>
-          {r.invoiceId && <p><button type="button" onClick={() => onInvoice(r.invoiceId)}>Xem hóa đơn</button></p>}
-          <p>{r.payrollId ? `${status[r.payrollStatus] || 'Đã vào bảng lương'} · ${r.payrollMonth || ''}` : r.inDraft ? 'Đã có trong bản nháp · Chưa chốt lương' : 'Chưa được ghi nhận trong bảng lương'}</p>
-        </article>)}</div>}
+        onPay={pay} /> : <div className="payroll-records commission-records">{data.rows.map((r: Row) => {
+          const product = r.category === 'PRODUCT_SALE', sale = product || r.category === 'PACKAGE_SALE';
+          const adjusted = ['PRODUCT_INVOICE_ADJUSTMENT','INVOICE_ADJUSTMENT'].includes(r.sourceType);
+          const kind = product ? 'Bán sản phẩm' : r.category === 'PACKAGE_SALE' ? 'Bán gói' : r.sourceType === 'TREATMENT_USE' ? 'Buổi liệu trình' : 'Dịch vụ lẻ';
+          const payrollState = r.payrollId ? 'settled' : r.inDraft ? 'draft' : 'pending';
+          return <article key={r._id} className="payroll-record commission-record">
+            <header className="commission-record-heading"><h4>{(product ? r.productItems?.map((p:Row)=>p.name).join(' + ') : r.serviceName) || 'Chưa ghi nhận tên'}</h4><strong className={`commission-amount ${r.amount<0?'negative':'positive'}`} aria-label="Tiền hoa hồng">{money(r.amount)}</strong></header>
+            <div className="commission-kind">{kind}{adjusted && ' · Điều chỉnh hóa đơn'}{sale && <span> · {r.shareCount>1 ? `Quỹ 5% · Chia đều ${r.shareCount} người` : 'Tỷ lệ: 5%'}</span>}</div>
+            <dl className="commission-record-meta">
+              <div><dt>Người nhận</dt><dd>{r.staffName || 'Chưa ghi nhận'}</dd></div>
+              <div><dt>Khách hàng</dt><dd>{r.customerName || 'Chưa ghi nhận'}{r.customerPhone && <span className="commission-customer-phone"> · {r.customerPhone}</span>}</dd></div>
+              <div className="commission-record-time"><dt>Thời điểm ghi nhận</dt><dd><time dateTime={r.earnedAt}>{new Date(r.earnedAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</time></dd></div>
+            </dl>
+            <footer className="commission-record-footer">
+              <span className={`badge commission-payroll-badge ${payrollState}`}>{r.payrollId ? `${status[r.payrollStatus] || 'Đã vào bảng lương'}${r.payrollMonth ? ' · '+r.payrollMonth : ''}` : r.inDraft ? 'Đã có trong bản nháp · Chưa chốt lương' : 'Chưa được ghi nhận trong bảng lương'}</span>
+              {r.invoiceId && <button type="button" onClick={() => onInvoice(r.invoiceId)}>Xem hóa đơn</button>}
+            </footer>
+          </article>;
+        })}</div>}
       {!loading && data && data.total > 10 && <div className="table-pagination"><button disabled={data.page <= 1} onClick={() => setPage(data.page - 1)}>Trước</button><span>Trang {data.page}/{Math.ceil(data.total / 10)}</span><button disabled={data.page * 10 >= data.total} onClick={() => setPage(data.page + 1)}>Sau</button></div>}
     </section>
     {section === 'salary' && attendanceRecord && <AttendanceDialog person={attendanceRecord} month={month} today={today} user={user} refreshKey={refreshKey} onClose={()=>setAttendanceRecord(null)} onOpen={onOpen} />}

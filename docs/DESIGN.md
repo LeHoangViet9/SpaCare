@@ -1,5 +1,15 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Người bán sản phẩm tại Thu ngân — 29/11/2026
+
+PROPOSED kỹ thuật theo BR-PRODUCT-SELLER-001 CONFIRMED: giỏ có sản phẩm hiện select bắt buộc Nhân viên bán sản phẩm, chỉ liệt kê nhân sự active trong danh sách backend cùng spa. STAFF mặc định mình; OWNER/cashier thấy các lựa chọn khác, STAFF thường chỉ thấy mình nhưng không có thêm quyền lưu giao dịch. Không có sản phẩm thì ẩn và không gửi field. Đổi khách/reset giỏ đưa lựa chọn về mặc định. productSellerId gửi ở action chứa sản phẩm cho giỏ riêng/dịch vụ/lượt gói/hỗn hợp gói mới. Backend xác thực và lưu snapshot riêng với người thao tác; ledger/lương/báo cáo dùng snapshot hiện có, không đổi công thức hoặc lịch sử.
+
+## Hoa hồng sản phẩm — 29/11/2026
+
+PROPOSED kỹ thuật theo BR-PRODUCT-COMMISSION-001 CONFIRMED: dùng SaleCommission.category=PRODUCT_SALE và productItems riêng, tái sử dụng cơ chế payroll/settlement/ledger bù; không tạo tham chiếu serviceId giả. Các dòng hoa hồng hiện tên sản phẩm snapshot và nhãn “Bán sản phẩm · 5%”; dòng gói giữ nhãn riêng. Tổng trên Hoa hồng, Lương và Báo cáo đổi tên thành Hoa hồng bán hàng; bảng kê PDF tách dịch vụ/bán hàng và phân biệt loại ở chi tiết. Tổng không cộng sản phẩm thêm lần nữa vào thực nhận.
+
+Phân bổ thực thu theo tỷ trọng giá trị dòng, tính delta trên tổng cộng dồn. Hóa đơn hỗn hợp mới có sản phẩm dùng phần tiền riêng cho gói/sản phẩm, không thay công thức 5% gói hoặc hoa hồng dịch vụ cố định. Chi tiết kỹ thuật và giới hạn tại [PRODUCT_COMMISSION.md](PRODUCT_COMMISSION.md).
+
 ## Ghi nhận dùng gói theo khách đứng tên — 13/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED, giỏ dùng gói bỏ hai ô Người nhận dịch vụ và Số điện thoại người nhận. Chi tiết nhóm giữ từng lượt, KTV và thao tác bỏ lượt; không hiện nhãn người nhận từ bản nháp cũ. Chữ ký tùy chọn hiện như các lượt ghi nhận theo chủ gói.

@@ -1,3 +1,4 @@
+import {productCommissionTarget,productSnapshots} from './product-commission-rules';
 import mongoose, {type ClientSession} from 'mongoose';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
@@ -152,11 +153,11 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     const rows=await model.find({...scope,invoiceId:invoice._id,cancelledAt:{$exists:false}}).session(session);
     for(const row of rows) ledgers.push({kind,row});
   }
-  const serviceGroups=new Map<string,any>(),saleGroups=new Map<string,any>();
+  const serviceGroups=new Map<string,any>(),saleGroups=new Map<string,any>(),productGroups=new Map<string,any>();
   for(const {kind,row} of ledgers){
     await get(User,row.staffId);
     if(row.serviceId)await get(Service,row.serviceId);
-    const groups=row.category==='PACKAGE_SALE'||kind==='sale'||kind==='shared'?saleGroups:serviceGroups,key=String(row.staffId);
+    const groups=row.category==='PRODUCT_SALE'?productGroups:row.category==='PACKAGE_SALE'||kind==='sale'||kind==='shared'?saleGroups:serviceGroups,key=String(row.staffId);
     const group=groups.get(key)||{staffId:row.staffId,staffName:row.staffName,serviceId:row.serviceId,amount:0,ids:[]};
     group.amount+=row.amount;group.ids.push(row._id);groups.set(key,group);
   }
@@ -193,6 +194,20 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   for(const g of serviceGroups.values())if(d.mode==='VOID'&&g.amount)commissionChanges.push({...g,category:'SERVICE',delta:-g.amount});
   const saleParts=[...saleGroups.values()].sort((a,b)=>String(a.staffId).localeCompare(String(b.staffId))).map(g=>({...g,target:d.mode==='VOID'?0:desiredSale.size?(desiredSale.get(String(g.staffId))||0):g.amount}));
   for(const g of saleParts)if(g.target!==g.amount)commissionChanges.push({...g,category:'PACKAGE_SALE',delta:g.target-g.amount});
+  let productTarget=invoice.productCommissionAccrued||0;
+  if(invoice.productCommissionVersion===1){
+    ensure(invoice.productSellerId,'Thiếu người bán sản phẩm gốc.',409);
+    const productPool=[...productGroups.values()].reduce((n,g)=>n+g.amount,0);
+    ensure(productPool===productTarget&&[...productGroups.values()].every(g=>String(g.staffId)===String(invoice.productSellerId)),'Ledger hoa hồng sản phẩm không khớp nguồn gốc; cần đối soát.',409);
+    const candidate={...before,...(content?.patch||{}),total:newTotal,paid:balance!.paid,financialRevision:1};
+    const computed=productCommissionTarget(candidate);
+    productTarget=d.mode==='VOID'?0:computed.target;
+    const delta=productTarget-productPool;
+    if(delta)commissionChanges.push({staffId:invoice.productSellerId,staffName:invoice.productSellerName,
+      category:'PRODUCT_SALE',amount:productPool,target:productTarget,delta,
+      productItems:productSnapshots(candidate).length?computed.products:productSnapshots(before),productReceived:computed.received,
+      ids:[...productGroups.values()].flatMap(g=>g.ids)});
+  }
   const now=new Date();
   // Compensations enter the first unclosed month; never alter APPROVED/PAID snapshots.
   const commissionMonths:Record<string,string>={};
@@ -258,7 +273,9 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     const month=commissionMonths[String(change.staffId)],earnedAt=month===spaDay(now).slice(0,7)?now:monthBounds(month).start;
     const values={...scope,staffId:change.staffId,staffName:change.staffName,serviceId:change.serviceId||invoice.serviceId,serviceName:change.serviceName||invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,amount:change.delta,earnedAt,sourceType:'INVOICE_ADJUSTMENT',sourceId:adjustmentId};
     const lineId=new mongoose.Types.ObjectId();
-    const row=change.category==='PACKAGE_SALE'
+    const row=change.category==='PRODUCT_SALE'
+      ? (await SaleCommission.create([{...scope,staffId:change.staffId,staffName:change.staffName,customerId:invoice.customerId,invoiceId:invoice._id,category:'PRODUCT_SALE',productItems:change.productItems,productReceived:change.productReceived,rate:5,amount:change.delta,earnedAt,sourceType:'PRODUCT_INVOICE_ADJUSTMENT',sourceId:adjustmentId,adjustmentId,originalLedgerIds:change.ids}],{session}))[0]
+      : change.category==='PACKAGE_SALE'
       ? (await SharedSaleCommission.create([{...values,shareCount:saleParts.length}],{session}))[0]
       : (await InvoiceLineCommission.create([{...values,lineId,sourceId:lineId,adjustmentId,originalLedgerIds:change.ids}],{session}))[0];
     createdCommissions.push(row._id);
@@ -291,12 +308,17 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     }
     invoice.cancelledTotal=invoice.total;invoice.cancelledAt=now;invoice.cancelledBy=actor.id;invoice.cancelReason=d.reason;
   }
-  const financialChange=d.mode==='VOID'||newTotal!==before.total||receiptChanges.length>0;
+  // Even a metadata edit can normalize legacy gross paid after a refund into
+  // net paid. Persist that semantic transition so later receipts/adjustments
+  // never subtract the same historical refund for a second time.
+  const financialChange=d.mode==='VOID'||newTotal!==before.total||receiptChanges.length>0||
+    after.paid!==before.paid||after.adjustmentCredit!==(before.adjustmentCredit||0);
   const values={total:after.total,paid:after.paid,status:after.status,adjustmentCredit:after.adjustmentCredit,
     ...(financialChange?{financialRevision:(invoice.financialRevision||0)+1}:{}),lastAdjustmentId:adjustmentId,
     ...(balance!.cardReturn?{cardPaid:Math.max(0,(invoice.cardPaid||0)-balance!.cardReturn)}:{})};
   for(const [field,value]of Object.entries(values))if(!contentEqual(invoice[field],value)&&!(field==='adjustmentCredit'&&!value&&invoice[field]===undefined))invoice[field]=value;
   if((saleGroups.size||invoice.saleCommissionAccrued!==undefined)&&invoice.saleCommissionAccrued!==targetSale)invoice.saleCommissionAccrued=targetSale;
+  if(invoice.productCommissionVersion===1)invoice.productCommissionAccrued=productTarget;
   await invoice.save({session});
   // createdAt is immutable under Mongoose timestamps; update only the invoice's
   // displayed issue date explicitly. Never move receipt day or commission earnedAt.

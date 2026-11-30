@@ -166,6 +166,7 @@ export const Invoice = model('Invoice', {
   serviceItems: { type: [new Schema({ lineId: optionalId, serviceId: id, name: { type: String, required: true }, total: amount, paid: { ...amount, default: 0 }, commission: amount, performerId: optionalId }, { _id: false, versionKey: false, strict: 'throw' })], default: undefined },
   openingBalance: Boolean, openingDate: String,
   saleParticipants: [saleParticipantSchema],
+  productSellerId: optionalId, productSellerName: String, productCommissionVersion: Number, productCommissionAccrued: Number,
   sellerId: optionalId, sellerName: String, saleCommissionVersion: Number, saleCommissionAccrued: Number, refunded: { type: Number, default: 0 },
   performedBy: optionalId,
   performedAt: Date,
@@ -347,8 +348,11 @@ export const InvoiceLineCommission = model('InvoiceLineCommission', {
 export const SaleCommission = model('SaleCommission', {
   paymentId: optionalId,
   cancelledAt: Date,
-  staffId: id, staffName: String, invoiceId: id, serviceId: id, serviceName: String, customerId: id,
-  category: {type:String, default:'PACKAGE_SALE'}, sourceType:String, sourceId:id,
+  staffId: id, staffName: String, invoiceId: id,
+  serviceId: {type:Schema.Types.ObjectId,required:function(this:any){return this.category!=='PRODUCT_SALE';}}, serviceName: String, customerId: id,
+  productItems: {type:[new Schema({productId:id,name:String,unit:String,quantity:Number,unitPrice:amount,total:amount},{_id:false,versionKey:false,strict:'throw'})],default:undefined},
+  productReceived: {...amount,required:false}, rate: {type:Number,enum:[5]}, adjustmentId: optionalId, originalLedgerIds: {type:[Schema.Types.ObjectId],default:undefined},
+  category: {type:String, enum:['PACKAGE_SALE','PRODUCT_SALE'], default:'PACKAGE_SALE'}, sourceType:String, sourceId:id,
   amount: {...amount, min:-1_000_000_000_000}, earnedAt:Date, payrollId:optionalId,
 }, [[{spaId:1,sourceType:1,sourceId:1},{unique:true}], [{spaId:1,staffId:1,earnedAt:-1}]]);
 // Additive ledger: keeps the legacy single-seller unique index unchanged.

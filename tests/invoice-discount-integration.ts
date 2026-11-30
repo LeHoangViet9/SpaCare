@@ -1,3 +1,4 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import mongoose from 'mongoose';
@@ -15,7 +16,7 @@ export async function invoiceDiscountIntegration(extraSpaIds:mongoose.Types.Obje
   const technician=await User.create({spaId,name:'KTV discount',role:'STAFF',active:true,passwordHash:'unused synthetic hash'});
   await Control.create({spaId});
   const actor={spaId:String(spaId),id:String(owner._id),name:owner.name,role:'OWNER' as const,cashier:true};
-  const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+  const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
   const customer=await Customer.create({spaId,name:'Synthetic discount customer',phone:'0900000000'});
   const service=await Service.create({spaId,name:'Synthetic discount service',price:1000,commission:100,active:true});
   const template=await PackageTemplate.create({spaId,serviceId:service._id,name:'Synthetic discount package',price:2000,totalSessions:3,packageType:'SESSIONS',active:true});

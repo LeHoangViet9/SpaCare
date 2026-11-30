@@ -1,3 +1,4 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
@@ -136,7 +137,7 @@ function setup(){
   add(Day,{day:oldDay,status:'OPEN',opening:0,revision:0});add(Day,{day:today,status:'OPEN',opening:0,revision:0});
   return {customer,service};
 }
-const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
+const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
 const payment=(amount:number,receivedOn=oldDay,method='CASH')=>({amount,method,receivedOn,receivedConfirmation:true});
 const q=(section:string,day=today)=>workspaceQuery(new URLSearchParams({section,from:day,to:day}));
 async function check(oldIn:number,todayIn:number,debt=0){

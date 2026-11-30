@@ -1,5 +1,27 @@
 # API nội bộ
 
+## Bán hàng phát sinh khi kỳ lương đã chốt — 29/11/2026
+
+PROPOSED kỹ thuật: payment/allocate/refundPackage/reversal giữ payload/quyền hiện hành; earnedAt của delta hoa hồng bán gói một/nhiều người và sản phẩm mới đi vào kỳ lương đầu tiên còn mở của người hưởng. Không đổi CashEntry.day hoặc số tiền thực thu/hoàn, không sửa payroll APPROVED/PAID. API đọc/xuất hoa hồng tiếp tục lọc tháng earnedAt. Không tự di chuyển bút toán cũ.
+
+## Revision khi đối soát số đã trả sau hoàn — 29/11/2026
+
+PROPOSED kỹ thuật: applyInvoiceAdjustment CORRECT phải tăng financialRevision nếu đối soát làm đổi paid hoặc adjustmentCredit, kể cả total không đổi và content chỉ có metadata. payment/allocate và lần điều chỉnh tiếp theo dùng paid sau hoàn của revision này, không trừ refunded hai lần. Không đổi payload/endpoint/quyền hoặc tạo giao dịch tiền ngoài luồng hiện hành.
+
+## productSellerId bắt buộc khi bán sản phẩm — 29/11/2026
+
+PROPOSED contract theo BR-PRODUCT-SELLER-001 CONFIRMED: sellProduct/productInvoice nhận productSellerId; serviceInvoice/invoice nhận cùng field khi additionalProducts có phần tử. checkout đặt productSellerId trong data của action con chứa sản phẩm, không dùng sellerId của gói hoặc staffId KTV. Field là ObjectId, parse optional để không đổi hóa đơn không có sản phẩm; backend bắt buộc lúc bán/thêm sản phẩm và không có fallback người đăng nhập. UI chỉ mặc định chính mình cho STAFF, OWNER phải chọn.
+
+Trong transaction, actor vẫn được kiểm active/role/cashier từ DB; chỉ OWNER/cashier hoặc chính mình được chọn người hưởng, không mở rộng quyền action. User đích phải cùng spa, active=true, role OWNER/STAFF; thiếu lựa chọn trả 400, ID sai định dạng trả validation 400, tham chiếu khác spa/không tồn tại 404, inactive/sai role 409 và thiếu quyền 403. Lỗi rollback hóa đơn/kho/quyền lợi/ledger/audit cùng giao dịch; retry cùng key/người bán trả kết quả cũ, đổi người bán cùng key trả 409. Không nhận productSellerName/rate từ client để lưu/tính; snapshot tên lấy User, rate cố định 5. Các action payment/allocate/reversal không đổi người bán hóa đơn đã lưu.
+
+## Hoa hồng sản phẩm — 29/11/2026
+
+PROPOSED contract thực hiện BR-PRODUCT-COMMISSION-001: không thêm field tỷ lệ/người hưởng từ client. sellProduct/productInvoice, serviceInvoice.additionalProducts, invoice.additionalProducts khi dùng gói và checkout hiện có tự snapshot người bán từ tài khoản active cùng spa của transaction. payment/splitPayment/allocate và thao tác đảo đồng bộ ledger PRODUCT_SALE theo thực thu cộng dồn; không thêm lineAllocations hoặc sửa paid theo dòng.
+
+GET payroll view=commission trả category=PRODUCT_SALE, productItems[] snapshot, staffName, rate=5, productReceived và amount (có thể âm). summary.saleCommission là tổng bán gói + sản phẩm; summary.packageCommission/productCommission là từng phần. Salary dùng saleCommissionTotal/saleCommissionIds hiện có. STAFF chỉ đọc của mình, OWNER trong spa; OWNER hưởng hoa hồng khi bán nhưng không tham gia lương. Export hoa hồng và báo cáo nhân viên/CSV bao gồm sản phẩm trong tổng bán hàng, chi tiết bảng kê có nhãn riêng.
+
+previewInvoiceAdjustment/applyInvoiceAdjustment hiện có thêm commissionChanges.category=PRODUCT_SALE với snapshot sản phẩm/IDs nguồn khi cần bù. VOID đưa target về 0; CORRECT đối chiếu số tiền/phần sản phẩm sau sửa, ledger bù vào kỳ chưa chốt, nháp cần cập nhật. refundInvoiceAdjustment chỉ hoàn credit đã loại khỏi cơ sở hoa hồng, không trừ lần hai. Giữ giới hạn hiện có cho hóa đơn hỗn hợp có gói khi sửa tiền/nội dung; không tạo API hoàn sản phẩm riêng. Transaction/Control/idempotency/audit, active account và spa scope giữ nguyên.
+
 ## Ghi nhận dùng gói theo khách đứng tên — 13/11/2026 (ưu tiên mới nhất)
 
 Contract PROPOSED kỹ thuật thực hiện BR-TRT-OWNER-USE-001 CONFIRMED, use nhận treatmentId, staffId?, signature?, remainingBefore?, appointmentId? và sessions[] theo cấu trúc hiện có đã bỏ recipientCustomerId/recipientName/recipientPhone. invoice.treatments[] chỉ nhận treatmentId/remainingBefore/performerId?/signature?. completeTreatmentAppointment.treatments[] chỉ nhận treatmentId/remainingBefore?/signature?. use/sessions[] strict từ chối dữ liệu người nhận đã bỏ; invoice.treatments[] và completeTreatmentAppointment.treatments[] loại field dư theo validation hiện có. Client không gửi isShared hoặc danh tính chủ gói để thay nguồn backend.

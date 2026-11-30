@@ -1,5 +1,39 @@
 import {test,expect} from '@playwright/test';
 
+test('commission cards group product amounts, labeled people and payroll badges without source IDs',async({page},testInfo)=>{
+ await page.goto('/workspace/commission?cleanupPreview=1&commissionLayout=1');
+ const records=page.locator('.commission-record');await expect(records).toHaveCount(4);
+ const first=records.first();
+ await expect(first.getByRole('heading',{name:'SYNTHETIC Product 1'})).toBeVisible();
+ await expect(first.locator('.commission-amount')).toHaveText('2.500 đ');
+ await expect(first.locator('.commission-kind')).toHaveText('Bán sản phẩm · Tỷ lệ: 5%');
+ await expect(first.locator('dl')).toContainText('Người nhậnNhân viên A');
+ await expect(first.locator('dl')).toContainText('Khách hàngKhách kiểm thử · 0900000000');
+ await expect(first.locator('time')).toHaveAttribute('datetime','2026-10-23T05:00:00Z');
+ await expect(first.locator('time')).toContainText('12:00');
+ await expect(first.locator('.badge.pending')).toHaveText('Chưa được ghi nhận trong bảng lương');
+ await expect(records.nth(1).locator('.badge.draft')).toHaveText('Đã có trong bản nháp · Chưa chốt lương');
+ await expect(records.nth(1).locator('.commission-kind')).toContainText('Quỹ 5% · Chia đều 2 người');
+ await expect(records.nth(2).locator('.badge.settled')).toHaveText('Đã chi · 2026-10');
+ await expect(records.nth(2).getByRole('button',{name:'Xem hóa đơn'})).toHaveCount(0);
+ await expect(records.nth(3).locator('.commission-amount.negative')).toHaveText('-1.250 đ');
+ await expect(records.nth(3).locator('.commission-kind')).toContainText('Điều chỉnh hóa đơn');
+ await expect(records.nth(3).locator('.badge.settled')).toHaveText('Đã duyệt · 2026-10');
+ await expect(records.nth(3).locator('dl')).toContainText('Khách hàngChưa ghi nhận');
+ for(const record of await records.all()){
+  await expect(record).not.toContainText('#');await expect(record).not.toContainText('02f675');
+  expect(await record.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ }
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ const bounds=await first.boundingBox();expect(bounds.height).toBeLessThan(300);
+ const second=await records.nth(1).boundingBox();
+ if(testInfo.project.name==='desktop')expect(Math.abs(bounds.y-second.y)).toBeLessThan(2);
+ else expect(second.y).toBeGreaterThan(bounds.y+bounds.height);
+ await page.screenshot({path:testInfo.outputPath('commission-cards.png'),fullPage:true});
+ await first.getByRole('button',{name:'Xem hóa đơn',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.__invoiceRequests)).toContain('/api/invoices/'+ 'a'.repeat(24)+'?signaturePage=1');
+});
+
 test('commission details preserve payroll states and open the invoice ID rather than the service source', async ({page}) => {
  await page.goto('/workspace/commission?cleanupPreview=1');
  const records = page.locator('.payroll-record');
@@ -62,7 +96,7 @@ test('cash ledger keeps readable columns and scrolls horizontally on narrow scre
 for(const form of ['commercial','cashier'])for(const mode of ['active','error'])test(`retired programs: ${form} ${mode} still allows manual discount without API reads`,async({page})=>{
  await page.goto((form==='commercial'?'/pre-service':'/repeated-services')+'?program='+mode);
  if(form==='commercial')await page.getByRole('combobox',{name:'Dịch vụ',exact:true}).selectOption('c'.repeat(24));
- else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();}
+ else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();await page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true}).selectOption('1'.repeat(24));}
  await expect(page.getByRole('region',{name:'Chương trình giảm giá áp dụng'})).toHaveCount(0);
  await page.getByRole('combobox',{name:'Loại giảm giá',exact:true}).selectOption('PERCENT');
  await page.getByRole('spinbutton',{name:'Phần trăm giảm giá (0–100)',exact:true}).fill('10');
@@ -83,7 +117,7 @@ test('discount program: invoice detail displays the saved historical program',as
 for(const form of ['commercial','cashier'])for(const date of ['','2026-12-01'])test(`invoice deadline: ${form} creation ${date?'with date':'blank'}`,async({page})=>{
  await page.goto(form==='commercial'?'/pre-service':'/repeated-services');
  if(form==='commercial')await page.getByRole('combobox',{name:'Dịch vụ',exact:true}).selectOption('c'.repeat(24));
- else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();}
+ else {await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();await page.getByRole('button',{name:/^Dầu gội QA/}).click();await page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true}).selectOption('1'.repeat(24));}
  const due=page.getByLabel('Hạn thanh toán',{exact:true});await expect(due).toHaveValue('');
  expect(await due.getAttribute('required')).toBeNull();
  if(date)await due.fill(date);
@@ -185,10 +219,53 @@ test('purchased package saves one occurrence without recipient or signature inpu
  expect(saved.values.signature).toBeUndefined();
 });
 
+test('product seller: owner must choose an active seller before saving products',async({page})=>{
+ await page.goto('/repeated-services');
+ await expect(page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();
+ await page.getByRole('button',{name:/^Dầu gội QA/}).click();
+ const seller=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
+ await expect(seller).toHaveValue('');await expect(seller).toHaveAttribute('required','');
+ await expect(seller.locator('option')).toHaveText(['Chọn nhân viên bán sản phẩm…','Kỹ thuật viên An','Kỹ thuật viên Bình']);
+ await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ await expect(page.locator('#saved-cashier')).toHaveText('');
+ await seller.selectOption('2'.repeat(24));await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ const saved=JSON.parse(await page.locator('#saved-cashier').textContent());
+ expect(saved.action).toBe('productInvoice');expect(saved.values.productSellerId).toBe('2'.repeat(24));
+ expect(saved.values.staffId).toBeUndefined();expect(saved.values.rate).toBeUndefined();
+});
+
+test('product seller: staff defaults to self and cashier may choose another active staff',async({page})=>{
+ await page.goto('/repeated-services?staffSeller=1');
+ await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();
+ await page.getByRole('button',{name:/^Dầu gội QA/}).click();
+ const seller=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
+ await expect(seller).toHaveValue('1'.repeat(24));
+ await seller.selectOption('2'.repeat(24));await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.productSellerId).toBe('2'.repeat(24));
+ await page.getByRole('button',{name:'Bỏ sản phẩm',exact:true}).click();
+ await expect(seller).toHaveCount(0);
+});
+
+test('product seller: ordinary staff can only select self in the field',async({page})=>{
+ await page.goto('/repeated-services?staffSeller=plain');
+ await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();
+ await page.getByRole('button',{name:/^Dầu gội QA/}).click();
+ const seller=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
+ await expect(seller).toBeVisible();await expect(seller).toHaveValue('1'.repeat(24));
+ await expect(seller).toHaveAttribute('required','');
+ await expect(seller.locator('option')).toHaveText(['Chọn nhân viên bán sản phẩm…','Kỹ thuật viên An']);
+ // The fixture only captures payloads. Backend tests separately reject sales
+ // by non-cashiers; this assertion grants no new sales permission.
+ await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.productSellerId).toBe('1'.repeat(24));
+});
+
 for(const [mode,item,action]of [['Bán gói mới','Gói dùng sau QA','sellPackage'],['Sản phẩm','Dầu gội QA','productInvoice']])test(`technician requirement: ${action} saves without a technician`,async({page})=>{
  await page.goto('/repeated-services');await page.getByRole('button',{name:mode,exact:true}).click();
  await page.getByRole('button',{name:new RegExp('^'+item)}).click();
  if(action==='sellPackage')await page.getByRole('combobox',{name:'Người tư vấn',exact:true}).selectOption('1'.repeat(24));
+ else await page.getByLabel('Nhân viên bán sản phẩm',{exact:false}).selectOption('2'.repeat(24));
  await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
  const saved=JSON.parse(await page.locator('#saved-cashier').textContent());expect(saved.action).toBe(action);
  expect(saved.values.staffId).toBeUndefined();expect(saved.values.performerId).toBeUndefined();
@@ -338,6 +415,51 @@ for(const scenario of [
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await dialog.locator('.payment-summary').scrollIntoViewIfNeeded();
  await page.screenshot({path:testInfo.outputPath(scenario.name.replaceAll(' ','-')+'.png')});
+});
+
+for(const variant of ['single','multiple','legacy','missing-seller','free','note','mixed'])test(`product invoice detail: ${variant} lists products once and separates seller from creator`,async({page},testInfo)=>{
+ await page.goto('/invoice-detail?productDetail='+variant);
+ const dialog=page.getByRole('dialog',{name:'Chi tiết hóa đơn'});
+ const products=dialog.getByRole('region',{name:'Sản phẩm trong hóa đơn'});
+ await expect(products).toBeVisible();
+ expect((await dialog.innerText()).match(/SYNTHETIC Product 1/g)).toHaveLength(1);
+ const rows=products.locator(':scope > p');await expect(rows).toHaveCount(variant==='multiple'?2:1);
+ await expect(rows.first()).toContainText(variant==='legacy'?'Số lượng: 2 chai':'Số lượng: 1 Sản phẩm');
+ await expect(rows.first()).toContainText('Đơn giá: '+(variant==='free'?'0 đ':variant==='legacy'?'25.000 đ':'50.000 đ'));
+ await expect(rows.first()).toContainText('Thành tiền: '+(variant==='free'?'0 đ':'50.000 đ'));
+ if(variant==='multiple'){
+  expect((await dialog.innerText()).match(/SYNTHETIC Product 2/g)).toHaveLength(1);
+  await expect(rows.nth(1)).toContainText('Số lượng: 2 Sản phẩm · Đơn giá: 25.000 đ');
+  await expect(rows.nth(1)).toContainText('Thành tiền: 50.000 đ');
+ }
+ await expect(dialog).not.toContainText('Sản phẩm mua thêm');
+ await expect(dialog).not.toContainText('Đã xuất kho');
+ await expect(dialog.getByText('Người bán sản phẩm:',{exact:false})).toHaveText('Người bán sản phẩm: '+(variant==='missing-seller'?'Chưa ghi nhận':'Nhân viên bán Bình'));
+ await expect(dialog.getByText('Người tạo:',{exact:false})).toHaveText('Người tạo: Preview Owner');
+ await expect(dialog.getByText('Tạo hóa đơn bán sản phẩm',{exact:false})).toBeVisible();
+ if(variant==='note')await expect(dialog.getByRole('heading',{name:'Ghi chú riêng cần giữ'})).toBeVisible();
+ const payments=dialog.getByRole('region',{name:'Phương thức thanh toán'});
+ if(variant==='free')await expect(payments).toContainText('Chưa có khoản thu trực tiếp được ghi nhận.');
+ else await expect(payments.getByRole('listitem')).toHaveText(['Tiền mặt:50.000 đ']);
+ await expect(dialog.locator('.invoice-detail-money > span').filter({hasText:'Tổng thanh toán sau giảm'})).toHaveText('Tổng thanh toán sau giảm'+(variant==='multiple'?'100.000 đ':variant==='free'?'0 đ':'50.000 đ'));
+ await expect(dialog.locator('.invoice-detail-money > span').filter({hasText:'Còn nợ'})).toHaveText('Còn nợ'+(variant==='multiple'?'50.000 đ':'0 đ'));
+ expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ if(variant==='single')await page.screenshot({path:testInfo.outputPath('product-detail.png'),fullPage:true});
+});
+
+test('invoice history translates product creation and retains receipts and payment events',async({page})=>{
+ await page.goto('/invoice-detail?productHistory=1');
+ const dialog=page.getByRole('dialog',{name:'Chi tiết hóa đơn'});
+ await expect(dialog.getByText('Tạo hóa đơn bán sản phẩm',{exact:false})).toBeVisible();
+ await expect(dialog.getByText('Thu tiền hóa đơn · 500.000 đ',{exact:false})).toBeVisible();
+ await expect(dialog.getByText('Thanh toán hóa đơn theo phương thức · 1.000.000 đ',{exact:false})).toBeVisible();
+ await expect(dialog.getByText('Thao tác khác',{exact:false})).toBeVisible();
+ await expect(dialog).not.toContainText('productInvoice');
+ await expect(dialog).not.toContainText('untranslatedInternalEvent');
+ await expect(dialog.getByRole('region',{name:'Phương thức thanh toán'}).getByRole('listitem')).toHaveText([
+  'Chuyển khoản:500.000 đ','Tiền mặt:600.000 đ','Tiền mặt:400.000 đ',
+ ]);
+ await expect(dialog.locator('.invoice-detail-money > span')).toHaveText(['Tạm tính1.500.000 đ','Giảm giá (Không áp dụng)0 đ','Tổng thanh toán sau giảm1.500.000 đ','Đã thanh toán1.500.000 đ','Còn nợ0 đ']);
 });
 
 test('invoice detail keeps per-service staff, separate receipts and totals on desktop and mobile', async ({page}, testInfo) => {

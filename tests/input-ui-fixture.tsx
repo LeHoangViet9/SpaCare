@@ -41,9 +41,11 @@ function PaymentHarness() {
 }
 function RepeatedServiceHarness() {
  const [saved,setSaved]=React.useState('');
- const data={...fixture,products:[{_id:'3'.repeat(24),name:'Dầu gội QA',unit:'chai',price:50000,stock:10,active:true}],packageTemplates:[{_id:'4'.repeat(24),serviceId:service,name:'Gói dùng sau QA',price:600000,totalSessions:3,active:true}],services:[{_id:service,name:'Massage nhóm',category:'Nhóm QA',price:350000,commission:20000,active:true}],staff:[
+ const data={...fixture,...(new URLSearchParams(location.search).has('staffSeller')?{user:{id:'1'.repeat(24),name:'Kỹ thuật viên An',role:'STAFF',cashier:new URLSearchParams(location.search).get('staffSeller')!=='plain'}}:{}),products:[{_id:'3'.repeat(24),name:'Dầu gội QA',unit:'chai',price:50000,stock:10,active:true}],packageTemplates:[{_id:'4'.repeat(24),serviceId:service,name:'Gói dùng sau QA',price:600000,totalSessions:3,active:true}],services:[{_id:service,name:'Massage nhóm',category:'Nhóm QA',price:350000,commission:20000,active:true}],staff:[
   {_id:'1'.repeat(24),name:'Kỹ thuật viên An',role:'STAFF',active:true},
   {_id:'2'.repeat(24),name:'Kỹ thuật viên Bình',role:'STAFF',active:true},
+  {_id:'5'.repeat(24),name:'Nhân viên ngừng hoạt động',role:'STAFF',active:false},
+  {_id:'6'.repeat(24),name:'Khách hàng',role:'CUSTOMER',active:true},
  ]};
  return <><Cashier data={data} busy={false} initialMode="service" initialCustomer={data.customers[0]} onSubmit={(action,values)=>setSaved(JSON.stringify({action,values}))} onInvoices={()=>{}} onNewCustomer={()=>{}}/><output hidden id="saved-cashier">{saved}</output></>;
 }
@@ -52,6 +54,27 @@ function AdvanceInvoiceHarness() {
  return <><FormModal catalogs={fixture} busy={false} error="" onClose={()=>{}} onSubmit={values=>setSaved(JSON.stringify(values))} spec={{title:'Lập hóa đơn trước khi thực hiện',action:'invoice',defaults:{customerId:customer},fields:[{key:'customerId',label:'Khách hàng',remoteCustomers:true},{key:'staffId',label:'Kỹ thuật viên khi thực hiện ngay',optional:true,options:[[id,'Chủ spa kiểm thử']]}]}}/><output hidden id="saved-advance">{saved}</output></>;
 }
 function invoiceDeadlineDetail(){
+ const productCase=new URLSearchParams(location.search).get('productDetail');
+ if(productCase){
+  const line={productId:'3'.repeat(24),name:'SYNTHETIC Product 1',quantity:1,unit:'Sản phẩm',unitPrice:50000,total:50000};
+  const productItems=productCase==='multiple'?[line,{...line,productId:'4'.repeat(24),name:'SYNTHETIC Product 2',quantity:2,unitPrice:25000}]:[line];
+  const total=productCase==='multiple'?100000:productCase==='free'?0:50000;
+  return {...detailFixture,invoice:{_id:id,code:'HD000031',customerId:customer,kind:productCase==='mixed'?'SERVICE':'PRODUCT',
+   description:productCase==='note'?'Ghi chú riêng cần giữ':productCase==='mixed'?'Dịch vụ kèm hàng':productItems.map(item=>item.name).join(' + '),
+   total,paid:Math.min(total,50000),createdAt:'2026-11-05T05:00:00Z',creatorName:'Preview Owner',
+   ...(productCase==='missing-seller'?{}:{productSellerId:'2'.repeat(24),productSellerName:'Nhân viên bán Bình'}),
+   ...(productCase==='legacy'?{productId:line.productId,productName:line.name,productSku:'SKU-1',quantity:2,productUnit:'chai',unitPrice:25000}
+    :{productItems:productCase==='free'?[{...line,unitPrice:0,total:0}]:productItems})},
+   payments:total?[{_id:'product-payment',method:'CASH',amount:50000}]:[],
+   events:[{_id:'product-created',action:'productInvoice',createdAt:'2026-11-05T05:00:00Z'}],
+  };
+ }
+ if(new URLSearchParams(location.search).has('productHistory'))return {...detailFixture,invoice:{...detailFixture.invoice,kind:'PRODUCT'},events:[
+  {_id:'e1',action:'productInvoice',createdAt:'2026-11-05T05:00:00Z'},
+  {_id:'e2',action:'payment',createdAt:'2026-11-05T05:01:00Z',details:{amount:500000}},
+  {_id:'e3',action:'splitPayment',createdAt:'2026-11-05T05:02:00Z',details:{amount:1000000}},
+  {_id:'e4',action:'untranslatedInternalEvent',createdAt:'2026-11-05T05:03:00Z'},
+ ]};
  if(new URLSearchParams(location.search).has('programSnapshot'))return {...detailFixture,invoice:{...detailFixture.invoice,subtotal:2000000,discount:{type:'PERCENT',value:25,amount:500000,programId:'8'.repeat(24),programCode:'GG_OLD',programName:'Chương trình cũ'}}};
  const variant=new URLSearchParams(location.search).get('deadlineCase');
  if(!variant)return detailFixture;
@@ -69,12 +92,18 @@ window.fetch=async(input:any,options:any)=>{
   (window as any).__programRequests++;throw new Error('Retired program API must not be called');
  }
  if (cleanupPreview && String(input).startsWith('/api/payroll?')) {
-  const rows = [
+  const commissionLayout=new URLSearchParams(location.search).has('commissionLayout');
+  const rows = (commissionLayout ? [
+   {_id:'product-commission',invoiceId:id,sourceId:'d'.repeat(18)+'02f675',category:'PRODUCT_SALE',sourceType:'PRODUCT_PAYMENT',productItems:[{name:'SYNTHETIC Product 1'}],amount:2500,customerName:'Khách kiểm thử',customerPhone:'0900000000'},
+   {_id:'shared-commission',invoiceId:customer,sourceId:service,category:'PACKAGE_SALE',shareCount:2,serviceName:'Gói chăm sóc da',inDraft:true,amount:25000,customerName:'Khách kiểm thử'},
+   {_id:'settled-commission',sourceId:service,serviceName:'Chăm sóc da đã chốt',payrollId:'payroll-1',payrollStatus:'PAID',payrollMonth:'2026-10',amount:10000},
+   {_id:'product-adjustment',invoiceId:id,sourceId:'e'.repeat(24),category:'PRODUCT_SALE',sourceType:'PRODUCT_INVOICE_ADJUSTMENT',productItems:[{name:'Dầu gội chăm sóc tóc với tên sản phẩm dài để kiểm tra xuống dòng trên điện thoại'},{name:'Sản phẩm thứ hai'}],payrollId:'payroll-2',payrollStatus:'APPROVED',payrollMonth:'2026-10',amount:-1250},
+  ] : [
    {_id:'commission-1', invoiceId:id, sourceId:service, serviceName:'Dịch vụ chưa vào lương', amount:10000},
    {_id:'commission-2', invoiceId:customer, sourceId:service, category:'PACKAGE_SALE', serviceName:'Bán gói trong bản nháp', inDraft:true, amount:50000},
    {_id:'commission-3', sourceId:service, serviceName:'Dịch vụ đã chốt', payrollId:'payroll-1', payrollStatus:'PAID', payrollMonth:'2026-10', amount:10000},
-  ].map(row=>({...row,staffName:'Nhân viên A',earnedAt:'2026-10-23T05:00:00Z'}));
-  return Response.json({rows,services:[],people:[],page:1,total:rows.length,summary:{serviceCommission:20000,saleCommission:50000,commission:70000,sessions:2,unsettled:60000}});
+  ]).map(row=>({...row,staffName:'Nhân viên A',earnedAt:'2026-10-23T05:00:00Z'}));
+  return Response.json({rows,services:[],people:[],page:1,total:rows.length,summary:commissionLayout?{serviceCommission:10000,saleCommission:26250,commission:36250,sessions:1,unsettled:27500}:{serviceCommission:20000,saleCommission:50000,commission:70000,sessions:2,unsettled:60000}});
  }
  if (cleanupPreview && String(input).startsWith('/api/cash-cards?')) {
   const cards = ['PURCHASE','GIFT'].map((origin,index)=>({_id:String(index+1).repeat(24),customerId:customer,customerName:'Khách minh họa',customerPhone:'0900000000',amount:800000,balance:400000,origin,createdAt:'2026-10-23T05:00:00Z',...(origin==='GIFT'?{sourceInvoiceId:id}:{})}));

@@ -1,3 +1,4 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
@@ -120,7 +121,7 @@ let queue = Promise.resolve();
   return result;
 };
 
-const call = (action: string, data: any, key = randomUUID()) => operate(actor, action, data, key);
+const call = (action: string, data: any, key = randomUUID()) => operate(actor, action, withFixtureProductSeller(action,data,actor.id), key);
 
 // Initialize baseline state
 state.User = [

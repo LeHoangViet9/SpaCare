@@ -12,6 +12,7 @@ export const auditActions: Record<string, string> = {
   correctInvoiceDate: 'Điều chỉnh ngày hóa đơn',
   linkAppointmentInvoice: 'Liên kết hóa đơn và hoàn thành lịch hẹn',
   serviceInvoice: 'Lập hóa đơn nhiều dịch vụ lẻ',
+  productInvoice: 'Tạo hóa đơn bán sản phẩm',
   importOpeningBalances:'Nhập quyền lợi và công nợ từ sổ cũ',
   deleteInvoice: 'Vô hiệu hóa hóa đơn nhập nhầm',
   cancelInvoice: 'Hủy hóa đơn chưa thanh toán', updateInvoice:'Sửa hóa đơn chưa giao dịch',
@@ -21,6 +22,9 @@ export const auditActions: Record<string, string> = {
   setStaffSalary: 'Cài lương cơ bản', savePayroll: 'Lập / cập nhật lương nháp', approvePayroll: 'Duyệt bảng lương', payPayroll: 'Chi trả lương', completeInvoiceService: 'Hoàn thành dịch vụ lẻ',
   customer: 'Thêm khách hàng', updateCustomer: 'Sửa khách hàng', serviceGroup: 'Tạo nhóm dịch vụ', service: 'Thêm dịch vụ', updateService: 'Sửa dịch vụ', serviceStatus: 'Đổi trạng thái dịch vụ', user: 'Thêm nhân viên', updateUser: 'Sửa nhân viên', userStatus: 'Đổi trạng thái nhân viên', appointment: 'Đặt lịch hẹn', appointmentStatus: 'Đổi trạng thái lịch hẹn', completeAppointment: 'Hoàn thành lịch dịch vụ lẻ', completeTreatmentAppointment: 'Hoàn thành lịch liệu trình', rescheduleAppointment: 'Dời / xếp lại lịch hẹn', invoice: 'Tạo hóa đơn', sellCashCard: 'Bán thẻ tiền', redeemCashCard: 'Dùng thẻ tiền', sellPackage: 'Bán gói liệu trình', deposit: 'Nhận tiền cọc', allocate: 'Phân bổ tiền cọc', reverseAllocation: 'Đảo phân bổ cọc do sai sót', payment: 'Thu tiền hóa đơn', cash: 'Ghi thu / chi', reverseCash: 'Đảo khoản thu / chi do sai sót', treatment: 'Tạo liệu trình', use: 'Ghi nhận buổi liệu trình', pauseTreatment: 'Bảo lưu liệu trình', extendTreatmentHold: 'Gia hạn bảo lưu', resumeTreatment: 'Mở lại liệu trình', openDay: 'Mở sổ ngày', closeDay: 'Chốt sổ ngày', reopenDay: 'Mở lại sổ ngày',
 };
+export function auditActionLabel(action: string): string {
+  return Object.hasOwn(auditActions, action) ? auditActions[action] : 'Thao tác khác';
+}
 const fields: Record<string, string> = {
   startsOn:'Ngày bắt đầu',endsOn:'Ngày kết thúc',percent:'Phần trăm giảm',enabled:'Bật chương trình',code:'Mã chương trình',
   origin: 'Xuất xứ', manufacturedOn: 'Ngày sản xuất',

@@ -1,5 +1,15 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Chọn nhân viên bán sản phẩm — 29/11/2026 (ưu tiên mới nhất)
+
+CONFIRMED theo yêu cầu người dùng: Thu ngân có sản phẩm phải chọn Nhân viên bán sản phẩm từ nhân sự active cùng spa; STAFF mặc định chọn mình ở giao diện, OWNER hoặc tài khoản có quyền thu ngân được chọn người khác. Backend xác thực tài khoản được chọn và quyền người thao tác, không tự thay lựa chọn thiếu bằng người đăng nhập. Người thao tác giao dịch và người bán/nhận hoa hồng lưu riêng; hoa hồng vẫn cố định 5% phần thực thu sản phẩm, không gồm dịch vụ/gói. Không hồi tố lịch sử hoặc thay quyền bán/thu tiền hiện hành. Yêu cầu này thay riêng quy tắc tự lấy người thao tác làm người bán ở phần hoa hồng sản phẩm bên dưới.
+
+## Hoa hồng bán sản phẩm — 29/11/2026 (ưu tiên mới nhất)
+
+CONFIRMED theo yêu cầu người dùng: tất cả sản phẩm hưởng cố định 5% trên phần thực thu, cộng dồn/làm tròn xuống VNĐ và chống ghi trùng. Người hưởng là nhân sự trực tiếp tạo giao dịch bán, lấy từ phiên/backend; lưu snapshot tên nhân sự và sản phẩm. Bao phủ bán một/nhiều sản phẩm và sản phẩm trên hóa đơn hỗn hợp; không tính vào phần dịch vụ/gói hoặc cộng trùng với bán gói. Hoa hồng tham gia danh sách, tổng bán hàng, lương STAFF và xuất báo cáo. Không hồi tố hóa đơn cũ, không sửa lương đã duyệt/chi. Quy tắc thực hiện dịch vụ và quỹ bán gói 5% giữ nguyên; phạm vi cũ chỉ có hoa hồng bán gói được mở rộng bởi yêu cầu này.
+
+PROPOSED kỹ thuật: thu tiền cấp hóa đơn được chia theo tỷ trọng giá trị dòng trước giảm giá; ledger SaleCommission mở rộng PRODUCT_SALE với snapshot productItems riêng, không dùng productId làm serviceId. Chi tiết công thức, điều chỉnh và giới hạn tại [PRODUCT_COMMISSION.md](PRODUCT_COMMISSION.md). Chỉ làm nhánh feature/invoice-replacement cho Vercel Preview, không main/Production và không chạy migration/backfill dữ liệu vận hành.
+
 ## Ghi nhận dùng gói theo khách đứng tên — 13/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED theo yêu cầu mới nhất, màn hình ghi nhận dùng gói bỏ Người nhận dịch vụ và Số điện thoại người nhận. Dù khách tự dùng hay tặng người khác, lượt mới ghi nhận theo khách đứng tên mua gói. Các luồng dùng trực tiếp, thu ngân và hoàn thành lịch hẹn đều áp dụng. Giữ lựa chọn KTV, thời điểm thực hiện, dịch vụ, một lần trừ một buổi cho mỗi lượt, transaction/idempotency/audit và quyền hiện hành. Lịch sử người nhận đã lưu tiếp tục tra cứu được. Quyết định này thay phần phân biệt người nhận riêng của BR-TRT-003.

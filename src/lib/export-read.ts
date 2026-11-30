@@ -88,13 +88,13 @@ export async function commissionExport(user: Actor, month: string, employee: str
   ensure(!selectedId || person, 'Không tìm thấy nhân viên trong spa.', 404);
   const sourceRows = await Commission.aggregate([...commissionPipeline({ ...scope, earnedAt: { $gte: start, $lt: end } }),
     { $sort: { staffName: 1, staffId: 1, earnedAt: 1, _id: 1 } },
-    { $project: { staffId: 1, staffName: 1, serviceName: 1, category: 1, amount: 1, earnedAt: 1, invoiceId: 1, customerId: 1, shareCount: 1 } }]);
+    { $project: { staffId: 1, staffName: 1, serviceName: 1, category: 1, amount: 1, earnedAt: 1, invoiceId: 1, customerId: 1, shareCount: 1, productItems: 1 } }]);
   const rows = await commissionCustomers(user.spaId, sourceRows);
   const sums = new Map<string, { name: string; service: number; sale: number }>();
   for (const row of rows) {
     const id = String(row.staffId);
     const sum = sums.get(id) || { name: row.staffName || person?.name || 'Nhân viên', service: 0, sale: 0 };
-    if (row.category === 'PACKAGE_SALE') sum.sale += row.amount; else sum.service += row.amount;
+    if (['PACKAGE_SALE','PRODUCT_SALE'].includes(row.category)) sum.sale += row.amount; else sum.service += row.amount;
     sums.set(id, sum);
   }
   const summary = [...sums.values()];
@@ -102,15 +102,15 @@ export async function commissionExport(user: Actor, month: string, employee: str
     filename: `Hoa-hong-${month}-${selectedId || 'tat-ca'}.pdf`, title: 'BẢNG KÊ HOA HỒNG',
     subtitle: `Tháng ${month.slice(5)}/${month.slice(0, 4)} | ${person?.name || 'Tất cả nhân viên'}`,
     notes: ['Tổng hợp toàn bộ phát sinh trong tháng theo giờ Việt Nam, không chỉ trang đang xem.',
-      'Hoa hồng dịch vụ và bán gói được tách riêng; khoản điều chỉnh âm được giữ nguyên. Bảng kê không xác nhận đã chi lương.'],
+      'Hoa hồng dịch vụ và bán hàng được tách riêng; khoản điều chỉnh âm được giữ nguyên. Bảng kê không xác nhận đã chi lương.'],
     tables: [
-      { heading: 'Tổng hợp theo nhân viên', columns: ['Nhân viên', 'Dịch vụ', 'Bán gói', 'Tổng'], widths: [0.34, 0.22, 0.22, 0.22], rows: [
+      { heading: 'Tổng hợp theo nhân viên', columns: ['Nhân viên', 'Dịch vụ', 'Bán hàng', 'Tổng'], widths: [0.34, 0.22, 0.22, 0.22], rows: [
         ...summary.map(sum => [sum.name, money(sum.service), money(sum.sale), money(sum.service + sum.sale)]),
         ['TỔNG CỘNG', money(summary.reduce((n, sum) => n + sum.service, 0)), money(summary.reduce((n, sum) => n + sum.sale, 0)), money(summary.reduce((n, sum) => n + sum.service + sum.sale, 0))],
       ] },
       { heading: `Chi tiết (${rows.length} khoản)`, columns: ['Ngày', 'Nhân viên', 'Nội dung', 'Hoa hồng'], widths: [0.2, 0.22, 0.36, 0.22],
         rows: rows.length ? rows.map(row => [date(row.earnedAt), row.staffName || person?.name || '-',
-          `${row.category === 'PACKAGE_SALE' ? (row.shareCount > 1 ? `Chia 5% / ${row.shareCount} người` : 'Bán gói 5%') : 'Dịch vụ'}: ${row.serviceName || '-'}${row.invoiceId ? ' | HĐ #' + String(row.invoiceId).slice(-6) : ''}\nKhách: ${row.customerName || 'Chưa ghi nhận'}${row.customerPhone ? ' · ' + row.customerPhone : ''}`, money(row.amount)]) : [['-', '-', 'Chưa có phát sinh trong tháng', money(0)]] },
+          `${row.category === 'PRODUCT_SALE' ? 'Bán sản phẩm · 5%' : row.category === 'PACKAGE_SALE' ? (row.shareCount > 1 ? `Chia 5% / ${row.shareCount} người` : 'Bán gói 5%') : 'Dịch vụ'}: ${row.category === 'PRODUCT_SALE' ? row.productItems?.map((p:any)=>p.name).join(' + ') || '-' : row.serviceName || '-'}${row.invoiceId ? ' | HĐ #' + String(row.invoiceId).slice(-6) : ''}\nKhách: ${row.customerName || 'Chưa ghi nhận'}${row.customerPhone ? ' · ' + row.customerPhone : ''}`, money(row.amount)]) : [['-', '-', 'Chưa có phát sinh trong tháng', money(0)]] },
     ],
   };
 }

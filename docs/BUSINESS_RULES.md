@@ -1,5 +1,25 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## Bút toán bán hàng sau khi chốt lương — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi trong cơ chế ledger hiện hành: bút toán mới bán gói (một/nhiều người) và sản phẩm cùng dùng kỳ earnedAt đầu tiên từ tháng hiện tại chưa APPROVED/PAID của đúng người/cùng spa. Giữ số tiền, quỹ 5%, chia đều, source/idempotency và thời điểm phiếu tiền; không sửa bảng lương đã chốt. Tránh bút toán âm/dương mới bị kẹt ở tháng đã khóa do payroll chỉ lấy earnedAt trong tháng. Không di chuyển hoặc backfill ledger lịch sử; khoản kẹt đã tồn tại cần đối soát riêng.
+
+## Đối soát sau hoàn tiền khi sửa metadata — 29/11/2026
+
+PROPOSED kỹ thuật sửa lỗi theo quy tắc thực thu đã CONFIRMED: CORRECT có thể chuyển paid gộp của hóa đơn đã hoàn tiền sang paid sau hoàn ngay cả khi chỉ đổi mô tả/hạn. Nếu paid hoặc adjustmentCredit đổi thì phải ghi financialRevision; các khoản thu/điều chỉnh sau đó không trừ refunded lịch sử thêm lần nữa. Không tạo thu/hoàn, không đổi tỷ lệ 5%, không sửa ledger gốc hoặc payroll đã chốt. Kiểm thử dữ liệu giả tái hiện hoa hồng sản phẩm 18 thay vì 20 trước sửa và 20 sau sửa.
+
+## BR-PRODUCT-SELLER-001 — Chọn người bán thực tế — 29/11/2026
+
+CONFIRMED: giỏ có sản phẩm bắt buộc chọn người bán. STAFF mặc định chọn chính mình trên UI; OWNER/nhân sự có cashier được chọn người khác. Backend tra lại User cùng spa đang active, role OWNER/STAFF theo nhóm người hưởng hiện có, và kiểm quyền chọn khác; không tin ID/tên/quyền client. Quyền bán sản phẩm vẫn yêu cầu OWNER/cashier như hiện hành, không cấp quyền bán mới cho STAFF thường. OWNER để trống ban đầu để chủ động chọn. Thiếu người bán chặn toàn giao dịch, kể cả sản phẩm 0đ. Không nhận tỷ lệ hoa hồng từ client; cố định 5% phần thực thu sản phẩm theo cơ chế cộng dồn hiện có.
+
+Invoice.createdBy/creatorName, StockMovement.actorId/actorName và Audit.actorId giữ người thực hiện; productSellerId/productSellerName và ledger staffId/staffName giữ người bán được xác thực/snapshot. Tách với KTV và tư vấn bán gói; không ảnh hưởng hoa hồng dịch vụ/gói, thanh toán, kho, payroll chốt hoặc dữ liệu cũ. Quyết định này thay phần tự lấy người thao tác trong BR-PRODUCT-COMMISSION-001, chỉ cho giao dịch bán mới, không đổi người bán lịch sử qua khoản thu sau đó.
+
+## BR-PRODUCT-COMMISSION-001 — 29/11/2026
+
+CONFIRMED: hoa hồng bán mọi sản phẩm = 5% phần thực thu cho sản phẩm, cộng dồn và floor VNĐ; thu lại/retry không ghi trùng. Người bán là OWNER/STAFF đang thực hiện bán từ phiên đã kiểm active/cashier/cùng spa ở backend, không phải người thu nợ sau đó, tư vấn khách hoặc KTV. Tên người hưởng/sản phẩm giữ snapshot. Bao phủ sellProduct, productInvoice, additionalProducts và checkout được hỗ trợ. Tổng bán hàng/lương STAFF/báo cáo gồm PRODUCT_SALE, phân biệt nhãn Bán sản phẩm · 5% với Bán gói. Không hồi tố hoặc sửa lương APPROVED/PAID; giữ quyền và cơ chế ledger điều chỉnh hiện hành.
+
+PROPOSED kỹ thuật đang áp dụng: phân bổ thực thu cộng dồn theo tỷ trọng tổng giá trị dòng sản phẩm trên tổng giá trị mọi dòng, trước giảm giá; giảm giá chung được chia cùng tỷ trọng. BigInt bảo toàn VNĐ khi nhân/chia; target=floor(floor(netPaid × productGross / allGross)/20), ledger chỉ ghi target − accrued. Hóa đơn mới vừa sản phẩm vừa gói áp cùng tỷ trọng cho phần gói, quỹ gói vẫn 5%/chia đều hiện hành; không lấy tiền sản phẩm tính thêm bán gói. Không đổi hóa đơn thiếu productCommissionVersion=1. Bút toán đảo/điều chỉnh âm chuyển vào kỳ lương đầu tiên chưa chốt; nháp cần cập nhật. Hoàn adjustmentCredit sau giảm nghĩa vụ không trừ hoa hồng lần hai. Giới hạn và ví dụ tại [PRODUCT_COMMISSION.md](PRODUCT_COMMISSION.md).
+
 ## Ghi nhận dùng gói theo khách đứng tên — 13/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED — BR-TRT-OWNER-USE-001 theo yêu cầu mới nhất, mỗi TreatmentUse mới gắn customerId và ownerCustomerId lấy từ Treatment.customerId đã kiểm tra cùng spa. Không thu thập tên, điện thoại hoặc hồ sơ người nhận riêng khi dùng/tặng lượt gói. Mỗi lượt thành công trừ đúng một buổi SESSIONS, retry cùng Idempotency-Key không trừ lại và lỗi rollback toàn bộ. Giỏ nhiều lượt tường minh vẫn trừ một buổi cho từng lượt. Quy tắc TIME, quota, số thứ tự buổi, ngày thực hiện, KTV, hoa hồng và quyền giữ như hiện tại.

@@ -1,4 +1,6 @@
+import {withFixtureProductSeller} from './product-seller-input';
 import {invoiceAdjustmentIntegration} from './invoice-adjustment-integration';
+import {productCommissionIntegration} from './product-commission-integration';
 import {invoiceContentIntegration} from './invoice-content-integration';
 import {invoiceVoidReceiptsIntegration} from './invoice-void-receipts-integration';
 import {receiptCreationIntegration} from './receipt-creation-integration';
@@ -61,7 +63,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     await Control.create({ spaId, revision: 0 });
     const actor: Actor = { id: String(owner._id), spaId: String(spaId), name: 'Owner test', role: 'OWNER', cashier: true };
     const employee: Actor = { ...actor, id: String(staff._id), role: 'STAFF', cashier: false };
-    const call = (action: string, data: unknown, key = randomUUID()) => operate(actor, action, data, key);
+    const call = (action: string, data: unknown, key = randomUUID()) => operate(actor, action, withFixtureProductSeller(action,data,actor.id), key);
     await call('openDay', { day: spaDay(), opening: 0 });
     await t.test('retired programs preserve manual discounts and historical snapshots',()=>discountProgramIntegration(extraSpaIds));
     await t.test('package print reads saved sessions per package without changing stored data',()=>invoicePackageProgressIntegration(extraSpaIds));
@@ -77,7 +79,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await Control.create({spaId});
       const actor: Actor = {id:String(owner._id),spaId:String(spaId),name:owner.name,role:'OWNER',cashier:false};
       const employee: Actor = {...actor,id:String(staff._id),role:'STAFF'};
-      const call = (action:string,data:unknown,key=randomUUID()) => operate(actor,action,data,key);
+      const call = (action:string,data:unknown,key=randomUUID()) => operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
       await call('openDay',{day:spaDay(),opening:0});
       const customer = await Customer.create({spaId,name:'Edit plan customer',phone:'0900000062'});
       const service = await Service.create({spaId,name:'Old entitlement',price:100000,active:true});
@@ -142,7 +144,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const staff=await User.create({...scope,name:'Use count technician',role:'STAFF',active:true,passwordHash:hashPassword(randomUUID())});
       await Control.create(scope);
       const a:Actor={id:String(owner._id),spaId:String(spaId),name:owner.name,role:'OWNER',cashier:false};
-      const call=(action:string,data:unknown,key=randomUUID())=>operate(a,action,data,key);
+      const call=(action:string,data:unknown,key=randomUUID())=>operate(a,action,withFixtureProductSeller(action,data,a.id),key);
       await call('openDay',{day:spaDay(),opening:0});
       const customer=await Customer.create({...scope,name:'Use count customer',phone:'0900000063'});
       const service=await Service.create({...scope,name:'Use count service',price:100000,active:true});
@@ -159,6 +161,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       assert.equal((await Audit.findOne({spaId,action:'updateCustomerTreatment',targetId:plan._id}))!.details.after.remaining,5);
       assert.equal(result.id,String(plan._id));
     });
+    await t.test('product commissions: mixed allocations, payroll and exports',()=>productCommissionIntegration(extraSpaIds));
     await t.test('financial correction and void preserve real payments, used rights and settled payroll snapshots',test=>invoiceAdjustmentIntegration(extraSpaIds,test));
     await t.test('repeated service occurrences keep separate identities/commissions and invoice-level payments',async()=>{
       const spa=await Spa.create({name:'Repeated service integration'});extraSpaIds.push(spa._id);
@@ -168,10 +171,10 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const techB=await User.create({...scope,name:'Group B',role:'STAFF',active:true,passwordHash:hashPassword(randomUUID())});
       await Control.create(scope);
       const who:Actor={id:String(owner._id),spaId:String(spa._id),name:owner.name,role:'OWNER',cashier:false};
-      const perform=(action:string,data:unknown,key=randomUUID())=>operate(who,action,data,key);
+      const perform=(action:string,data:unknown,key=randomUUID())=>operate(who,action,withFixtureProductSeller(action,data,who.id),key);
       await perform('openDay',{day:spaDay(),opening:0});
       const cashier=await User.create({...scope,name:'Group cashier',role:'STAFF',cashier:true,active:true,passwordHash:hashPassword(randomUUID())});
-      const collect=(action:string,data:unknown,key=randomUUID())=>operate({...who,id:String(cashier._id),name:cashier.name,role:'STAFF',cashier:true},action,data,key);
+      const collect=(action:string,data:unknown,key=randomUUID())=>operate({...who,id:String(cashier._id),name:cashier.name,role:'STAFF',cashier:true},action,withFixtureProductSeller(action,data,String(cashier._id)),key);
       const customer=await Customer.create({...scope,name:'Group customer',phone:'0900000041'});
       const service=await Service.create({...scope,name:'Group massage',price:350000,commission:20000,duration:60,active:true});
       for(const count of [2,3])for(const different of [false,true]){
@@ -202,7 +205,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const person = await User.create({ ...scope, name: 'Owner split', email: randomUUID() + '@example.test', passwordHash: hashPassword(randomUUID()), role: 'OWNER', active: true });
       await Control.create(scope);
       const who: Actor = { id: String(person._id), spaId: String(isolated._id), name: person.name, role: 'OWNER', cashier: false };
-      const perform = (action: string, data: unknown, key = randomUUID()) => operate(who, action, data, key);
+      const perform = (action: string, data: unknown, key = randomUUID()) => operate(who, action, withFixtureProductSeller(action,data,who.id), key);
       await perform('openDay', { day: spaDay(), opening: 0 });
       const customer = await Customer.create({ ...scope, name: 'Split customer', phone: '0900000001' });
       const service = await Service.create({ ...scope, name: 'Split service', price: 1000000, duration: 60 });
@@ -269,7 +272,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const cashier = await User.create({ ...scope, name: 'Cashier', email: randomUUID() + '@example.test', passwordHash: hashPassword(randomUUID()), role: 'STAFF', cashier: true });
       const staff = await User.create({ ...scope, name: 'Staff', email: randomUUID() + '@example.test', passwordHash: hashPassword(randomUUID()), role: 'STAFF', cashier: false });
       const who = (u: any): Actor => ({ id: String(u._id), spaId: String(spa._id), name: u.name, role: u.role, cashier: u.cashier });
-      const perform = (u: any, action: string, data: unknown, key = randomUUID()) => operate(who(u), action, data, key);
+      const perform = (u: any, action: string, data: unknown, key = randomUUID()) => operate(who(u), action, withFixtureProductSeller(action,data,who(u).id), key);
       const denied = (e: any) => e.status === 403;
       await assert.rejects(perform(staff, 'openDay', { day: spaDay(), opening: 0 }), denied);
       await perform(cashier, 'openDay', { day: spaDay(), opening: 0 });
@@ -689,7 +692,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const owner=await User.create({spaId,name:'Invoice payment owner',role:'OWNER',passwordHash:'test'});
       await Control.create({spaId,revision:0});
       const actor:Actor={id:String(owner._id),spaId:String(spaId),name:owner.name,role:'OWNER',cashier:true};
-      const call=(action:string,data:unknown,key=randomUUID())=>operate(actor,action,data,key);
+      const call=(action:string,data:unknown,key=randomUUID())=>operate(actor,action,withFixtureProductSeller(action,data,actor.id),key);
       await call('openDay',{day:spaDay(),opening:0});
       const customer=await call('customer',{name:'Invoice payment customer',phone:'0999999991'});
       const first=await call('service',{name:'Service A',price:300000});
@@ -808,7 +811,8 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await call('payment',receipt,receiptKey);await call('payment',receipt,receiptKey);
       assert.equal((await Invoice.findById(combined!._id))!.paid,1300000);
       assert.equal(await Payment.countDocuments({spaId,invoiceId:combined!._id}),1);
-      assert.equal((await SaleCommission.find({spaId,invoiceId:combined!._id})).reduce((sum,row)=>sum+row.amount,0),65000);
+      assert.equal((await SaleCommission.find({spaId,invoiceId:combined!._id,category:'PACKAGE_SALE'})).reduce((sum,row)=>sum+row.amount,0),55960);
+      assert.equal((await SaleCommission.find({spaId,invoiceId:combined!._id,category:'PRODUCT_SALE'})).reduce((sum,row)=>sum+row.amount,0),9039);
       assert.equal((await Product.findById(p1._id))!.stock,3);assert.equal((await Product.findById(p2._id))!.stock,5);
       assert.equal(await Treatment.countDocuments({spaId,invoiceId:{$in:result.invoiceIds}}),2);
       assert.equal(await StockMovement.countDocuments({spaId,checkoutInvoiceId:result.invoiceIds![0]}),2);
@@ -876,7 +880,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await Control.create({spaId:spa._id,revision:0});
       const a:Actor={id:String(user._id),spaId:String(spa._id),name:'Card owner',role:'OWNER',cashier:false};
       const staffActor:Actor={...a,id:String(worker._id),role:'STAFF'};
-      const op=(action:string,data:any,key=randomUUID())=>operate(a,action,data,key);
+      const op=(action:string,data:any,key=randomUUID())=>operate(a,action,withFixtureProductSeller(action,data,a.id),key);
       await op('openDay',{day:spaDay(),opening:0});
       const c=await op('customer',{name:'Card customer',phone:'0999888777'});
       const svc=await op('service',{name:'Card service',price:400000});
@@ -1581,7 +1585,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     await assert.rejects(operate(employee, 'payment', { ...collect, invoiceId: independentBill.id }, randomUUID()));
     await assert.rejects(call('sellPackage', { ...sale, customerId: String(new mongoose.Types.ObjectId()) }));
     const status = (code: number) => (error: unknown) => (error as { status?: number }).status === code;
-    const perform = (who: Actor, action: string, data: unknown, key = randomUUID()) => operate(who, action, data, key);
+    const perform = (who: Actor, action: string, data: unknown, key = randomUUID()) => operate(who, action, withFixtureProductSeller(action,data,who.id), key);
     const snapshot = async () => ({
       invoices: await Invoice.countDocuments({ spaId }), treatments: await Treatment.countDocuments({ spaId }),
       payments: await Payment.countDocuments({ spaId }), cash: await CashEntry.countDocuments({ spaId }),
@@ -2357,7 +2361,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const scope={spaId:isolated._id};
       const owner=await User.create({...scope,name:'Reversal owner',role:'OWNER',active:true,passwordHash:hashPassword(randomUUID())});
       const who:Actor={id:String(owner._id),spaId:String(isolated._id),name:owner.name,role:'OWNER',cashier:false};
-      const callOp=(action:string,data:unknown,key=randomUUID())=>operate(who,action,data,key);
+      const callOp=(action:string,data:unknown,key=randomUUID())=>operate(who,action,withFixtureProductSeller(action,data,who.id),key);
       await Control.create(scope);await callOp('openDay',{day:spaDay(),opening:0});
       const guest=await Customer.create({...scope,name:'Reversal rollback customer'});
       const svc=await Service.create({...scope,name:'Reversal rollback service',price:300000,commission:0,active:true});
@@ -2402,7 +2406,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const staff=await User.create({...scope,name:'Seller',email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role:'STAFF'});
       const who:Actor={id:String(owner._id),spaId:String(spa._id),name:owner.name,role:'OWNER',cashier:false};
       const employee:Actor={...who,id:String(staff._id),role:'STAFF'};
-      const call=(action:string,data:unknown,key=randomUUID())=>operate(who,action,data,key);
+      const call=(action:string,data:unknown,key=randomUUID())=>operate(who,action,withFixtureProductSeller(action,data,who.id),key);
       await call('openDay',{day:spaDay(),opening:0});
       const customer=await call('customer',{name:'Guest',phone:'0912345678'});
       const service=await call('service',{name:'Service',duration:60,price:2000000,commission:20000});
@@ -2478,7 +2482,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       for(const role of ['OWNER','STAFF','STAFF']) people.push(await User.create({...scope,name:'Share '+role+' '+people.length,email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role}));
       const who:Actor={id:String(people[0]._id),spaId:String(spa._id),name:people[0].name,role:'OWNER',cashier:false};
       const worker:Actor={...who,id:String(people[1]._id),name:people[1].name,role:'STAFF'};
-      const call=(action:string,data:unknown,key=randomUUID())=>operate(who,action,data,key);
+      const call=(action:string,data:unknown,key=randomUUID())=>operate(who,action,withFixtureProductSeller(action,data,who.id),key);
       await call('openDay',{day:spaDay(),opening:0});
       const customer=await call('customer',{name:'Shared guest',phone:'0912345678'});
       const service=await call('service',{name:'Shared service',duration:60,price:2000000});
@@ -2565,7 +2569,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const owner = await User.create({ ...scope, name: 'Owner Multi', email: randomUUID() + '@example.test', passwordHash: hashPassword(randomUUID()), role: 'OWNER', cashier: true });
       const staff = await User.create({ ...scope, name: 'Staff Multi', email: randomUUID() + '@example.test', passwordHash: hashPassword(randomUUID()), role: 'STAFF', cashier: false });
       const who: Actor = { id: String(owner._id), spaId: String(spa._id), name: owner.name, role: 'OWNER', cashier: true };
-      const callOp = (action: string, data: unknown, key = randomUUID()) => operate(who, action, data, key);
+      const callOp = (action: string, data: unknown, key = randomUUID()) => operate(who, action, withFixtureProductSeller(action,data,who.id), key);
 
       await callOp('openDay', { day: spaDay(), opening: 0 });
       const customerA = await Customer.create({ ...scope, name: 'Khách A', phone: '0901111111' });

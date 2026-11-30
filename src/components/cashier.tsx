@@ -1,4 +1,5 @@
 'use client';
+import ProductSellerField from './product-seller-field';
 import InvoiceDiscountFields from './invoice-discount-fields';
 import {invoiceDiscount,type InvoiceDiscountInput} from '@/lib/invoice-discount';
 import GroupedCartLines from './grouped-cart-lines';
@@ -81,6 +82,8 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
  const [search,setSearch]=useState(''),[category,setCategory]=useState(''),[catalogPage,setCatalogPage]=useState(1);
  const [performerId,setPerformerId]=useState(''),[issuedOn,setIssuedOn]=useState('');
  const [dueDate,setDueDate]=useState('');
+ const defaultProductSeller=data.user.role==='STAFF' ? data.user.id || data.user._id : '';
+ const [productSellerId,setProductSellerId]=useState<string>(defaultProductSeller);
  const [participantIds,setParticipantIds]=useState<string[]>([data.user.id || data.user._id]);
  const [error,setError]=useState('');
  const staffOptions=data.staff.filter((row:Row)=>row.active && ['OWNER','STAFF'].includes(row.role));
@@ -98,7 +101,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
  const appliedCard=cardEligible && cardPreview.context===cardContext ? cardPreview.amount:0;
  const basketCount=serviceItems.length+sessionItems.length+productItems.length+packageItems.length;
  useEffect(()=>{if(!serviceItems.length && !productItems.length && !packageItems.length)setDiscount(undefined);},[serviceItems.length,productItems.length,packageItems.length]);
- function resetSelection(){setDueDate('');setDiscount(undefined);setAppointment(null);setServiceItems([]);setSessionItems([]);setProductItems([]);setPackageItems([]);setPerformerId('');setParticipantIds([data.user.id || data.user._id]);setError('');}
+ function resetSelection(){setDueDate('');setProductSellerId(defaultProductSeller);setDiscount(undefined);setAppointment(null);setServiceItems([]);setSessionItems([]);setProductItems([]);setPackageItems([]);setPerformerId('');setParticipantIds([data.user.id || data.user._id]);setError('');}
  useEffect(()=>{if(initialCustomer){setCustomer(initialCustomer);resetSelection();setCatalogPage(1);}},[initialCustomer?._id]);
  const allCatalog=cashierCatalog({services:data.services,products:data.products || [],packageTemplates:data.packageTemplates || [],treatments:data.treatments},browseMode,customer?._id || '',search);
  const categoryOf=(row:Row)=>browseMode==='product' ? data.productGroups?.find((group:Row)=>group._id===row.groupId)?.name : browseMode==='service' ? row.category || 'Chưa phân nhóm' : data.services.find((service:Row)=>service._id===row.serviceId)?.category;
@@ -129,7 +132,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
      const signature=rawSignature ? JSON.parse(String(rawSignature)):undefined;
      if(signature && !isValidSignature(signature))throw new Error('Chữ ký chưa hợp lệ. Ký lại hoặc xóa nét ký để bỏ qua.');
      const cardValue=fd.get('cashCard');
-     const actions=cashierActions({customerId:customer._id,services:serviceItems,sessions:sessionItems,products:productItems,packages:packageItems,staffId:performerId,participantIds,dueDate,signature,...(cardValue?{cashCard:JSON.parse(String(cardValue))}:{})});
+     const actions=cashierActions({customerId:customer._id,services:serviceItems,sessions:sessionItems,products:productItems,packages:packageItems,staffId:performerId,productSellerId,participantIds,dueDate,signature,...(cardValue?{cashCard:JSON.parse(String(cardValue))}:{})});
      if(discount && subtotal===0 && !serviceItems.length && !productItems.length && !packageItems.length)throw new Error('Bỏ giảm giá khi giỏ không có khoản bán mới.');
      invoiceDiscount(subtotal,selectedDiscount);
      const date={...(issuedOn?{issuedOn}:{}),...(discount?{discount}:{})};
@@ -174,6 +177,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
    <fieldset disabled={busy} className="cashier-fields">
    <GroupedCartLines items={serviceItems} label="Dịch vụ" renderItem={item=><div className="cashier-service-line" key={item.lineId || item._id}><div className="section-head"><strong>{item.name}</strong><button type="button" onClick={()=>setServiceItems(old=>removeServiceItem(old,item.lineId))}>Bỏ dịch vụ</button></div><label>Giá dịch vụ (VNĐ)<MoneyInput value={item.total} min={0} required onValueChange={total=>setServiceItems(old=>old.map(row=>row.lineId===item.lineId?{...row,total}:row))}/></label><div className="cashier-performers"><span>Kĩ thuật viên</span><PerformerMultiSelect staffOptions={staffOptions} selectedIds={item.performerIds || []} onChange={next=>setServiceItems(old=>updateServiceItemPerformers(old,item.lineId,next))} disabled={busy}/></div></div>}/>
    <GroupedCartLines items={sessionItems} label="Lượt dùng gói" renderItem={item=><div className="cashier-service-line" key={item.cartId || item._id}><div className="section-head"><strong>{item.name} · 0đ</strong><button type="button" onClick={()=>setSessionItems(old=>old.filter(row=>(row.cartId || row._id)!==(item.cartId || item._id)))}>Bỏ lượt</button></div><label>Kĩ thuật viên lượt này<select aria-label="Kĩ thuật viên lượt này" value={item.performerId || ''} onChange={e=>setSessionItems(old=>old.map(row=>(row.cartId || row._id)===(item.cartId || item._id)?{...row,performerId:e.target.value}:row))}><option value="">Chưa chọn</option>{staffOptions.map((row:Row)=><option key={row._id} value={row._id}>{row.name}</option>)}</select></label></div>}/>
+   {productItems.length>0 && <ProductSellerField people={data.staff} user={data.user} value={productSellerId} onChange={setProductSellerId} disabled={busy}/>}
    {productItems.map(item=><div className="cashier-service-line" key={item._id}><div className="section-head"><strong>{item.name}</strong><button type="button" onClick={()=>setProductItems(old=>old.filter(row=>row._id!==item._id))}>Bỏ sản phẩm</button></div><label>Số lượng ({item.unit})<input type="number" min={1} max={item.stock} step={1} required value={item.quantity} onChange={e=>setProductItems(old=>old.map(row=>row._id===item._id?{...row,quantity:e.target.value}:row))}/></label><label>Đơn giá (VNĐ)<MoneyInput value={item.unitPrice} min={0} required onValueChange={unitPrice=>setProductItems(old=>old.map(row=>row._id===item._id?{...row,unitPrice}:row))}/></label></div>)}
    <GroupedCartLines items={packageItems} label="Gói mới" renderItem={item=>{
      const pkgId = item.cartId || item._id;
