@@ -1,4 +1,5 @@
 import {withFixtureProductSeller} from './product-seller-input';
+import { platformAdminIntegration } from './platform-admin-integration';
 import {invoiceAdjustmentIntegration} from './invoice-adjustment-integration';
 import {productCommissionIntegration} from './product-commission-integration';
 import {invoiceContentIntegration} from './invoice-content-integration';
@@ -57,6 +58,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     // Both checks are read-only and must pass before the first fixture mutation.
     await assertConnectedServerIdentity(mongoose.connection, target);
     await inspectIntegrationSchema(mongoose.connection, allModels);
+    await t.test('platform administration: roles, atomic provisioning, rollback, suspension and tenant isolation', () => platformAdminIntegration(extraSpaIds));
     const spa = await Spa.create({ name: `Integration ${randomUUID()}` }); spaId = spa._id;
     const owner = await User.create({ spaId, name: 'Owner test', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'OWNER', cashier: true });
     const staff = await User.create({ spaId, name: 'Staff test', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'STAFF', cashier: false });
@@ -1235,7 +1237,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       assert.equal(management.rows[0].baseSalary,9876543);
     });
     await t.test('arrival bookings allow shared times and preserve transactional retries', async () => {
-      const publicSpa = await Spa.create({ name: 'Public booking fixture' });
+      const publicSpa = await Spa.create({ name: 'Public booking fixture', publicEnabled: true });
       extraSpaIds.push(publicSpa._id);
       const scope = { spaId: publicSpa._id };
       const person = await User.create({ ...scope, name: 'Only staff', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'OWNER' });
@@ -1945,10 +1947,15 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const foreignImageId = await upload(String(otherSpa._id));
       const input = { name: 'Photo product', sku: randomUUID(), sizeMl: 100, price: 100000, imageUrl: `/api/product-images/${imageId}` };
       const product = await call('product', input);
-      assert.equal((await Product.findById(product.id))!.imageUrl, input.imageUrl);
+      assert.equal((await Product.findById(product.id))!.imageUrl, `/api/product-images/v2/${imageId}`);
       await assert.rejects(call('updateProduct', { ...input, id: product.id, imageUrl: `/api/product-images/${foreignImageId}` }), status(400));
       await assert.rejects(operate(employee, 'updateProduct', { ...input, id: product.id }, randomUUID()), status(403));
-      const response = await productImageGET(new Request('http://localhost/image'), { params: Promise.resolve({ id: imageId }) });
+      const previousPublicSpa = process.env.PUBLIC_SPA_ID;
+      process.env.PUBLIC_SPA_ID = String(spaId);
+      await Spa.updateOne({ _id: spaId }, { $set: { publicEnabled: true } });
+      let response: Response;
+      try { response = await productImageGET(new Request('http://localhost/image'), { params: Promise.resolve({ id: imageId }) }); }
+      finally { if (previousPublicSpa === undefined) delete process.env.PUBLIC_SPA_ID; else process.env.PUBLIC_SPA_ID = previousPublicSpa; }
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('content-type'), 'image/jpeg');
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);

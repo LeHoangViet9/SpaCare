@@ -1,3 +1,4 @@
+import { Spa } from '../src/lib/models';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import { createHash, randomUUID } from 'node:crypto';
@@ -31,6 +32,8 @@ for(const model of [Payroll,Deposit,Allocation,SaleCommission,SharedSaleCommissi
 let legacyPackageIndex=false;
 (Treatment.collection as any).indexes=async()=>legacyPackageIndex ? [{name:'spaId_1_invoiceId_1',key:{spaId:1,invoiceId:1},unique:true}] : [{name:'treatment_invoice_lookup',key:{spaId:1,invoiceId:1}}];
 state.User=[{_id:ownerId,spaId,name:'Owner',role:'OWNER',active:true,cashier:false}];
+(Spa as any).findOne=(filter:any)=>{assert.equal(String(filter._id),spaId);assert.deepEqual(filter.active,{$ne:false});return {select:()=>query({_id:spaId,active:true})};};
+state.Spa=[{_id:spaId,active:true}];
 state.Control=[{_id:'e'.repeat(24),spaId,revision:0}];
 state.Customer=[{_id:customerId,spaId,name:'Customer'}];
 state.Service=[{_id:serviceId,spaId,name:'Service',price:400000,active:true,commission:0}];

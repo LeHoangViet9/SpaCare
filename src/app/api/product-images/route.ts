@@ -39,6 +39,6 @@ export async function POST(request: Request) {
     const upload = bucket.openUploadStream('product-image', { metadata: { kind: 'PRODUCT_IMAGE', spaId: user.spaId, uploadedBy: user.id, contentType } });
     try { await pipeline(Readable.from([bytes]), upload); }
     catch (error) { await upload.abort().catch(() => {}); throw error; }
-    return Response.json({ imageUrl: `/api/product-images/${upload.id}` }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+    return Response.json({ imageUrl: `/api/product-images/v2/${upload.id}` }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
   } catch (error) { return failure(error); }
 }

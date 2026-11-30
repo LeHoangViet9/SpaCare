@@ -1,3 +1,5 @@
+import { Spa } from '../src/lib/models';
+(Spa as any).findOne=(filter:any)=>({select:()=>({session:async()=>({_id:filter._id,active:true}),then:(resolve:any)=>Promise.resolve({_id:filter._id,active:true}).then(resolve)})});
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import {ActivityNotification,Appointment,Control,Customer,Service,User} from '../src/lib/models';

@@ -23,7 +23,7 @@ function doc(name:string,row:any):any{
 }
 function query(value:any):any{return {select(){return this;},sort(){return this;},session(){return this;},lean:async()=>clone(value),then:(resolve:any,reject:any)=>Promise.resolve(value).then(resolve,reject)};}
 for(const model of allModels){
- const name=model.modelName;state[name]=[];
+ const name=model.modelName;state[name]=name==='Spa'?[{_id:spaId,active:true}]:[];
  (model as any).find=(f:any)=>query(state[name].filter(r=>match(r,f)).map(r=>doc(name,r)));
  (model as any).findOne=(f:any)=>query(doc(name,state[name].find(r=>match(r,f))));
  (model as any).exists=(f:any)=>query(state[name].find(r=>match(r,f))||null);

@@ -1,3 +1,5 @@
+import { productImageUrl } from '@/lib/product-image-url';
+import { publicSpaScope } from '@/lib/tenant-state';
 import { formatCurrency } from '@/lib/currency';
 import ValidatedForm from '@/components/validated-form';
 import Link from 'next/link';
@@ -5,7 +7,7 @@ import PublicHeader from '@/components/public-header';
 import PublicFooter from '@/components/public-footer';
 import { maybeActor } from '@/lib/auth';
 import { connect } from '@/lib/db';
-import { Product, Spa } from '@/lib/models';
+import { Product } from '@/lib/models';
 
 export const dynamic = 'force-dynamic';
 export default async function ProductsPage({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
@@ -17,8 +19,8 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
   let products: any[] = [], total = 0, failed = false;
   try {
     await connect();
-    const spa = await Spa.findOne().sort({ _id: 1 }).select('_id').lean();
-    const filter = { spaId: spa?._id || null, active: true, ...(search ? { name: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } } : {}) };
+    const scope = await publicSpaScope();
+    const filter = { ...scope, active: true, ...(search ? { name: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } } : {}) };
     [products, total] = await Promise.all([
       Product.find(filter).select('name price sizeMl description imageUrl stock').sort({ name: 1, _id: 1 }).skip((page - 1) * pageSize).limit(pageSize).lean(),
       Product.countDocuments(filter),
@@ -34,7 +36,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
       <ValidatedForm className="public-product-search" action="/products"><label htmlFor="product-search">Tìm sản phẩm</label><div><input id="product-search" name="q" className="pub-text-input" defaultValue={search} placeholder="Nhập tên sản phẩm" maxLength={100} /><button className="pub-btn pub-btn-primary">Tìm kiếm</button></div></ValidatedForm>
       {failed ? <p role="alert">Chưa tải được sản phẩm. Vui lòng thử lại sau.</p> : <>
         <div className="public-products-grid">{products.map(p => <article key={String(p._id)} className="public-product-card">
-          {p.imageUrl ? <img src={p.imageUrl} alt={p.name} loading="lazy" width={360} height={300} /> : <div className="public-product-no-image">Chưa có ảnh</div>}
+          {p.imageUrl ? <img src={productImageUrl(p.imageUrl)} alt={p.name} loading="lazy" width={360} height={300} /> : <div className="public-product-no-image">Chưa có ảnh</div>}
           <div className="public-product-content"><span className={`pub-status-badge ${p.stock > 0 ? 'pub-status-active' : ''}`}>{p.stock > 0 ? 'Còn hàng' : 'Tạm hết hàng'}</span><h2>{p.name}</h2>{p.sizeMl && <p>{p.sizeMl} ml</p>}<strong className="public-product-price">{formatCurrency(p.price)}</strong>{p.description && <p className="public-product-description">{p.description}</p>}<Link href="/#contact" className="pub-btn pub-btn-secondary">Liên hệ tư vấn</Link></div>
         </article>)}</div>
         {!products.length && <p role="status">{search ? 'Không tìm thấy sản phẩm phù hợp.' : 'Spa đang cập nhật danh sách sản phẩm.'}</p>}

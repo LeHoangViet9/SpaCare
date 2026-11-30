@@ -1,3 +1,5 @@
+import { Spa } from '../src/lib/models';
+(Spa as any).findOne=(filter:any)=>({select:()=>({session:async()=>({_id:filter._id,active:true}),then:(resolve:any)=>Promise.resolve({_id:filter._id,active:true}).then(resolve)})});
 import assert from 'node:assert/strict';
 import { createECDH, createDecipheriv, createHmac, createPublicKey, randomBytes, verify } from 'node:crypto';
 import { encryptPush, vapidAuthorization, sendPush } from '../src/lib/web-push';
@@ -92,6 +94,7 @@ let claimed = 0, sent = 0, deleted = 0;
 };
 (Notification as any).updateOne = async () => { sent++; };
 (User as any).exists = async (filter: any) => { assert.equal(filter.active, true); assert.deepEqual(filter.role, { $in: ['OWNER', 'STAFF'] }); return true; };
+for(const model of [Notification,ActivityNotification])(model as any).exists=async(filter:any)=>{assert.equal(filter.pushState,'PENDING');return true;};
 (PushDevice as any).find = (filter: any) => { assert.equal(filter.userId, 'owner'); return { limit: async () => [{ _id: 'device', ...subscription }] }; };
 (PushDevice as any).deleteOne = async () => { deleted++; };
 await dispatchNotifications({ spaId: 'spa', userId: 'owner' });

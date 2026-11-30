@@ -1,4 +1,6 @@
 'use client';
+import { productImageUrl } from '@/lib/product-image-url';
+
 import { formatCurrency } from '@/lib/currency';
 import { useEffect, useState } from 'react';
 type Row = Record<string, any>;
@@ -103,7 +105,7 @@ export default function Products({ section, refreshKey, onOpen, onInvoice, canMa
             </article>
           : <article key={r._id} className="product-card">
               {/* Hình ảnh sản phẩm */}
-              {r.imageUrl && <div className="product-image-wrap"><img src={r.imageUrl} alt={r.name} className="product-thumb" onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} /></div>}
+              {r.imageUrl && <div className="product-image-wrap"><img src={productImageUrl(r.imageUrl)} alt={r.name} className="product-thumb" onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} /></div>}
               <div className="product-card-body">
                 <div className="product-card-top">
                   <div>

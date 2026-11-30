@@ -1,3 +1,5 @@
+import { productImageId, productImageUrl } from './product-image-url';
+import { assertSpaActive } from './tenant-state';
 import { syncProductCommission } from './product-commission';
 import { productCommissionTarget } from './product-commission-rules';
 import { openCommissionEarnedAt } from './commission-period';
@@ -268,6 +270,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         { session, returnDocument: 'after' },
       );
       ensure(control, 'Chạy npm run db:setup trước khi dùng ứng dụng.', 503);
+      await assertSpaActive(initial.spaId, session);
       const user = await User.findOne({
         _id: initial.id,
         spaId: initial.spaId,
@@ -779,14 +782,14 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const existingId = 'id' in d && typeof d.id === 'string' ? d.id : undefined;
           if (d.groupId) await get(ProductGroup, d.groupId);
           if (d.imageUrl?.startsWith('/api/product-images/')) {
-            const imageId = d.imageUrl.slice('/api/product-images/'.length);
+            const imageId = productImageId(d.imageUrl) || '';
             const image = await mongoose.connection.db!.collection('product_images.files').findOne({
               _id: new mongoose.Types.ObjectId(imageId), 'metadata.spaId': actor.spaId, 'metadata.kind': 'PRODUCT_IMAGE',
             }, { session });
             ensure(image, 'Ảnh sản phẩm không thuộc spa này.', 400);
           }
           if (d.sku) ensure(!await Product.exists({ ...scope, sku: d.sku, ...(existingId ? { _id: { $ne: existingId } } : {}) }).session(session), 'Mã sản phẩm đã tồn tại.', 409);
-          const values = { origin: d.origin || undefined, manufacturedOn: d.manufacturedOn || undefined, expiresOn: d.expiresOn || undefined, name: d.name, ...(d.sku ? { sku: d.sku } : {}), sizeMl: d.sizeMl, price: d.price, groupId: d.groupId || undefined, description: d.description || undefined, imageUrl: (d.imageUrl && d.imageUrl.trim()) ? d.imageUrl.trim() : undefined, minStock: d.minStock ?? 0 };
+          const values = { origin: d.origin || undefined, manufacturedOn: d.manufacturedOn || undefined, expiresOn: d.expiresOn || undefined, name: d.name, ...(d.sku ? { sku: d.sku } : {}), sizeMl: d.sizeMl, price: d.price, groupId: d.groupId || undefined, description: d.description || undefined, imageUrl: (d.imageUrl && d.imageUrl.trim()) ? productImageUrl(d.imageUrl.trim()) : undefined, minStock: d.minStock ?? 0 };
           if (existingId) { target = await get(Product, existingId); Object.assign(target, values); await target.save({ session }); }
           else target = await create(Product, { ...values, sku: d.sku || 'SP-' + new mongoose.Types.ObjectId().toHexString().toUpperCase(), unit: 'Sản phẩm' });
           break;

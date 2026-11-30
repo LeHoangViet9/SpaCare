@@ -132,6 +132,7 @@ function add(model:any,values:any){const row={_id:objectId(),spaId,createdAt:new
 function setup(){
   for(const name of Object.keys(state))state[name]=[];
   state.User.push({_id:ownerId,spaId,name:actor.name,role:'OWNER',active:true});
+  state.Spa=[{_id:spaId,active:true}];
   state.Control.push({_id:objectId(),spaId,revision:0});
   const customer=add(Customer,{name:'Synthetic customer'}),service=add(Service,{name:'Synthetic service',price:300000,commission:0,active:true});
   add(Day,{day:oldDay,status:'OPEN',opening:0,revision:0});add(Day,{day:today,status:'OPEN',opening:0,revision:0});

@@ -1,3 +1,4 @@
+import { publicSpaScope } from '@/lib/tenant-state';
 import { formatCurrency } from '@/lib/currency';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -26,7 +27,7 @@ export default async function ServiceDetailPage({
   const user = await maybeActor();
 
   await connect();
-  const service = await Service.findOne({ _id: id, active: true })
+  const service = await Service.findOne({ ...(await publicSpaScope()), _id: id, active: true })
     .select('_id name category price duration')
     .lean();
 

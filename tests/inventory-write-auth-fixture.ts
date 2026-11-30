@@ -1,3 +1,4 @@
+import { Spa } from '../src/lib/models';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
 import {operate} from '../src/lib/operations';
@@ -16,6 +17,7 @@ const session={synthetic:true};
  assert.equal(scope.spaId,initial.spaId);assert.equal(options.session,session);revision++;
  return Promise.resolve({revision});
 };
+(Spa as any).findOne=()=>({select:()=>({session:async()=>({_id:'synthetic-spa'}),then:(resolve:any)=>Promise.resolve({_id:'synthetic-spa'}).then(resolve)})});
 (User as any).findOne=(filter:any)=>{
  assert.deepEqual(filter,{_id:initial.id,spaId:initial.spaId,active:true});
  return {session:async(s:any)=>{assert.equal(s,session);return active?{role:'STAFF',cashier,active:true}:null;}};

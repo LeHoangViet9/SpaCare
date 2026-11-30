@@ -1,5 +1,11 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Quản trị nền tảng — 30/11/2026
+
+CONFIRMED theo yêu cầu review: form Sửa OWNER chỉ sửa thông tin, không có checkbox active; thẻ OWNER có nút Vô hiệu hóa/Kích hoạt riêng kèm xác nhận và expectedUpdatedAt. Form cũ báo 409, giữ nội dung để người dùng đối chiếu và yêu cầu tải lại. PROPOSED kỹ thuật: ảnh managed ở catalog, danh sách quản trị và picker đều render URL v2, không sửa dữ liệu ảnh khi đọc; DTO và upload đồng bộ cùng helper URL. Cổng UI fixture có thể tách bằng SPACARE_UI_PORT, chỉ loopback, không dùng server checkout khác.
+
+PROPOSED kỹ thuật theo BR-PLATFORM-SPA-001: khu vực `/platform` độc lập Workspace tenant, danh sách có tìm kiếm/trạng thái/phân trang, thẻ spa và OWNER, form tạo/sửa inline. Mặc định tắt công khai; xác nhận trước suspend, đổi OWNER hoặc thu hồi session. Giao diện không hiển thị mật khẩu đã lưu; mật khẩu ban đầu chỉ có ở form tạo. Giữ Idempotency-Key khi thử lại cùng lệnh; không lưu thông tin đăng nhập trong localStorage/URL. CSS riêng platform-admin, xuống hàng mobile và nút tối thiểu 44px. Auth, validation và target scope kiểm lại ở API/service; fixture UI chỉ giả lập dữ liệu, không chứng minh transaction hoặc quyền DB.
+
 ## Người bán sản phẩm tại Thu ngân — 29/11/2026
 
 PROPOSED kỹ thuật theo BR-PRODUCT-SELLER-001 CONFIRMED: giỏ có sản phẩm hiện select bắt buộc Nhân viên bán sản phẩm, chỉ liệt kê nhân sự active trong danh sách backend cùng spa. STAFF mặc định mình; OWNER/cashier thấy các lựa chọn khác, STAFF thường chỉ thấy mình nhưng không có thêm quyền lưu giao dịch. Không có sản phẩm thì ẩn và không gửi field. Đổi khách/reset giỏ đưa lựa chọn về mặc định. productSellerId gửi ở action chứa sản phẩm cho giỏ riêng/dịch vụ/lượt gói/hỗn hợp gói mới. Backend xác thực và lưu snapshot riêng với người thao tác; ledger/lương/báo cáo dùng snapshot hiện có, không đổi công thức hoặc lịch sử.

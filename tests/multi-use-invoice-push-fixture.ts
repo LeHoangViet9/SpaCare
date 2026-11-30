@@ -1,3 +1,4 @@
+import { Spa } from '../src/lib/models';
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
@@ -129,6 +130,8 @@ state.User = [
   { _id: staff1, spaId, name: 'KTV 1', role: 'STAFF', active: true, cashier: false },
   { _id: staff2, spaId, name: 'KTV 2', role: 'STAFF', active: true, cashier: false }
 ];
+(Spa as any).findOne=(filter:any)=>{assert.equal(String(filter._id),spaId);assert.deepEqual(filter.active,{$ne:false});return {select:()=>query({_id:spaId,active:true})};};
+state.Spa=[{_id:spaId,active:true}];
 state.Control = [{ _id: '9'.repeat(24), spaId, revision: 0 }];
 state.Customer = [
   { _id: customerA, spaId, name: 'Chủ gói A', phone: '0901111111' },

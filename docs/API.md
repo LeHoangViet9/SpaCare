@@ -1,5 +1,20 @@
 # API nội bộ
 
+## Quản trị nền tảng — 30/11/2026
+
+PROPOSED kỹ thuật theo BR-PLATFORM-SPA-001 CONFIRMED:
+
+- `/platform` kiểm tra session nền tảng và active PLATFORM_ADMIN ở server. `/platform/login` chỉ là form đăng nhập, không có đăng ký.
+- POST `/api/platform/login` strict `{email,password}`, throttle riêng, cookie HttpOnly/SameSite=Strict/secure trong Production, hạn 1 giờ. Không nhận role/spaId; không dùng cookie tenant. POST `/api/platform/logout` thu hồi phiên nền tảng hiện tại.
+- GET `/api/platform/spas?search=&status=all|active|suspended&page=1`: active PLATFORM_ADMIN, 20 spa/trang, owners chỉ name/email/phone/active/id/spaId/updatedAt. Không có passwordHash/credentialHash/token/salary. Phản hồi no-store/private.
+- POST cùng endpoint: Origin hợp lệ, session nền tảng, strict `{action,data}` và Idempotency-Key 16–100 ký tự chữ/số/gạch nối. createSpa `{name,slug,publicEnabled,owner:{name,email?,phone?,password}}`; owner cần ít nhất email/phone, password 12–128 ký tự. Server luôn gán OWNER/active/cashier=false/spaId mới, tạo Control trong cùng transaction.
+- updateSpa `{spaId,name,slug,publicEnabled}`; setSpaStatus `{spaId,active}`; updateOwner `{spaId,ownerId,name,email?,phone?,expectedUpdatedAt}` (strict, có active trả 400); setOwnerStatus `{spaId,ownerId,active,expectedUpdatedAt}`; revokeOwnerSessions `{spaId,ownerId}`. Hai lệnh sửa OWNER đều kiểm phiên bản, cũ trả 409 và không ghi gì. target spa được PLATFORM_ADMIN chọn tường minh; ownerId luôn truy vấn kèm spaId và role OWNER. Mọi lần sửa OWNER đều thu hồi phiên người này, suspend thu hồi mọi phiên của spa và chuyển event PENDING sang SKIPPED. Không có DELETE, đổi role hoặc chuyển tenant.
+- createSpa idempotency v2: fingerprint chỉ metadata không có password; retry so mật khẩu với credentialHash scrypt salted select:false. Đổi mật khẩu cùng key hoặc request legacy trả 409. Không log/trả credentialHash hoặc đưa vào audit.
+- Managed image URL mới `/api/product-images/v2/:id`; URL cũ dùng chung guard khi request tới server. V2/legacy chỉ cho nhân viên cùng spa active hoặc sản phẩm active gắn ảnh của spa public đã cấu hình. Cả hai trả no-store/private. URL cũ đã cache vẫn cần purge/invalidate trước khi tuyên bố thu hồi ảnh.
+- Mọi thao tác ghi revalidate PLATFORM_ADMIN từ DB, audit whitelist cùng transaction và chống retry ghi trùng. 401 thiếu/hết phiên, 403 sai quyền/inactive/suspend, 400 payload, 404 sai target/owner khác spa, 409 trùng/stale retry, 503 thiếu index bắt buộc. Không trả driver error/bí mật.
+
+Đăng nhập tenant nay khóa Control, kiểm Spa active và User hiện tại trước tạo Session; actor/maybeActor kiểm Spa active ở mỗi request. Public legacy `/`, `/services`, `/services/:id`, `/products`, `/booking` chỉ đọc PUBLIC_SPA_ID được cấu hình tường minh và spa active/publicEnabled=true; không còn fallback spa đầu tiên hoặc trộn danh mục. Public booking xác nhận spa của dịch vụ đang active/publicEnabled sau Control lock. Ảnh chỉ trả cho nhân viên cùng spa hoặc sản phẩm active của spa công khai đã cấu hình; Cache-Control no-store/private. Runbook nêu giới hạn cache ảnh cũ và URL theo slug.
+
 ## Bán hàng phát sinh khi kỳ lương đã chốt — 29/11/2026
 
 PROPOSED kỹ thuật: payment/allocate/refundPackage/reversal giữ payload/quyền hiện hành; earnedAt của delta hoa hồng bán gói một/nhiều người và sản phẩm mới đi vào kỳ lương đầu tiên còn mở của người hưởng. Không đổi CashEntry.day hoặc số tiền thực thu/hoàn, không sửa payroll APPROVED/PAID. API đọc/xuất hoa hồng tiếp tục lọc tháng earnedAt. Không tự di chuyển bút toán cũ.

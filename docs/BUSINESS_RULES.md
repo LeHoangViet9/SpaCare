@@ -1,5 +1,15 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PLATFORM-SPA-001 — 30/11/2026
+
+CONFIRMED bổ sung: createSpa không đưa mật khẩu vào fingerprint nhanh. Retry phải kiểm cả metadata và mật khẩu bằng cơ chế chậm có salt hoặc HMAC có khóa riêng. Suspend giữ event nhưng không tạo reminder/event mới và không gửi dữ liệu từ event đang chờ; spa khác tiếp tục hoạt động. Sửa tên/email/phone OWNER không nhận active; bật/tắt riêng, phiên bản cũ trả 409. Thay quy tắc sửa thông tin/active chung ở mô tả MVP bên dưới.
+
+PROPOSED kỹ thuật: PlatformRequest v2 fingerprint chỉ SHA-256 metadata không có password; credentialHash select:false dùng cùng hash scrypt có salt của lần tạo, chỉ phục vụ so retry, không vào audit/response. Legacy request thiếu version 2 bị từ chối 409. updateOwner và setOwnerStatus đều nhận expectedUpdatedAt; updatedAt được tăng đơn điệu trong Control transaction. Suspend thu hồi Session và chuyển PENDING outbox sang SKIPPED cùng transaction; reactivation không gửi lại event SKIPPED. Producer kiểm Spa active trong transaction; dispatcher kiểm lại ngay trước mỗi lần gửi. Push đã rời máy chủ trước suspend không thể thu hồi.
+
+CONFIRMED: PLATFORM_ADMIN có quyền quản lý spa và OWNER theo phạm vi MVP đã yêu cầu; OWNER/STAFF bị từ chối ở server, không có đăng ký spa công khai. Tạo đúng một OWNER active cùng Spa/Control trong transaction; trùng slug/email/phone hoặc lỗi audit phải rollback. Sửa OWNER phải thuộc đúng spa và giữ role OWNER; không cho đổi spaId hoặc nâng role. Không xóa cứng spa/dữ liệu vận hành. Audit gồm người thao tác, spa mục tiêu, hành động và thời điểm, không mật khẩu/token.
+
+PROPOSED kỹ thuật: tách PlatformAdmin/PlatformSession khỏi User/Session. Spa mới active=true, publicEnabled=false ở giao diện (server yêu cầu boolean tường minh). Tạm ngưng thu hồi mọi tenant session; kích hoạt lại không khôi phục session cũ. Sửa thông tin/active OWNER hoặc lệnh thu hồi phiên xóa session đúng spa/user; không sửa mật khẩu đã lưu. Mọi mutation có Idempotency-Key, khóa PlatformAdmin và Control theo spa trong transaction, revalidate quyền từ DB. Slug được chuẩn hóa chữ thường, 2–63 ký tự a-z/0-9/gạch nối, cấm tên route dành riêng. Email/phone giữ quy tắc global unique đang dùng. Spa legacy thiếu active được coi đang hoạt động, thiếu publicEnabled không công khai; không backfill dữ liệu.
+
 ## Bút toán bán hàng sau khi chốt lương — 29/11/2026
 
 PROPOSED kỹ thuật sửa lỗi trong cơ chế ledger hiện hành: bút toán mới bán gói (một/nhiều người) và sản phẩm cùng dùng kỳ earnedAt đầu tiên từ tháng hiện tại chưa APPROVED/PAID của đúng người/cùng spa. Giữ số tiền, quỹ 5%, chia đều, source/idempotency và thời điểm phiếu tiền; không sửa bảng lương đã chốt. Tránh bút toán âm/dương mới bị kẹt ở tháng đã khóa do payroll chỉ lấy earnedAt trong tháng. Không di chuyển hoặc backfill ledger lịch sử; khoản kẹt đã tồn tại cần đối soát riêng.

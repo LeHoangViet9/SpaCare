@@ -1,5 +1,15 @@
 # SpaCare — Mô hình dữ liệu
 
+## Quản trị nền tảng — 30/11/2026
+
+PROPOSED kỹ thuật bổ sung sau review: PlatformRequest.fingerprintVersion=2 bắt buộc trên bản ghi mới; fingerprint chỉ chứa digest metadata không có password. credentialHash optional/select:false giữ hash scrypt có salt của lần tạo OWNER, không có verifier SHA-256 của credential. Không đọc field này qua list/audit hoặc trả API. Bản ghi cũ không được tự nâng version/backfill. OWNER DTO thêm updatedAt; updateOwner/setOwnerStatus đối chiếu thời điểm rồi lưu updatedAt tăng đơn điệu. PlatformAudit.action thêm setOwnerStatus, vẫn dùng whitelist không chứa secret/hash.
+
+Notification/ActivityNotification.pushState thêm SKIPPED cho event bị bỏ qua vì spa ngưng. Suspend cập nhật PENDING thành SKIPPED, không xóa event/thiết bị/lịch sử; index hiện có không đổi. Không hồi sinh event SKIPPED sau kích hoạt lại. Product.imageUrl cũ giữ nguyên khi chỉ đọc; DTO và ba nơi render ảnh chuyển URL managed sang /api/product-images/v2/:id. Upload/cập nhật mới dùng v2, cùng GridFS ID/binary; không migration dữ liệu ảnh lịch sử.
+
+PROPOSED kỹ thuật cho BR-PLATFORM-SPA-001: Spa bổ sung slug (unique partial string, tên index spa_slug_present), active=true và publicEnabled=false, timestamps/strict. Không đổi User.role hoặc tham chiếu spaId tenant. PlatformAdmin riêng có name/email unique/passwordHash select:false/role=PLATFORM_ADMIN/active/revision; PlatformSession có adminId/tokenHash select:false/expiresAt, tokenHash unique và TTL. Cookie riêng, không dùng Session của tenant.
+
+PlatformAdmin.bootstrapKey optional có unique partial string index; CLI dùng giá trị initial để chống tạo hai quản trị đầu tiên đồng thời. PlatformAudit append-only: actorId, targetSpaId, targetOwnerId tùy chọn, action whitelist, details before/after whitelist và timestamps. PlatformRequest: actorId/key unique, fingerprint SHA-256 của lệnh để so retry, result chỉ ID; không lưu payload hoặc mật khẩu. Control của spa dùng chung để tuần tự hóa tạo phiên/đổi OWNER/tạm ngưng với nghiệp vụ đang có. Không xóa dữ liệu nghiệp vụ khi tạm ngưng, chỉ thu hồi Session. Các model mới thuộc allModels; autoIndex vẫn false, phải chuẩn bị index tường minh theo runbook; không tự drop index hoặc backfill.
+
 ## Kỳ ghi nhận ledger bán hàng mới — 29/11/2026
 
 PROPOSED kỹ thuật: helper commission-period dùng Payroll cùng spa/staff để tìm kỳ chưa APPROVED/PAID cho earnedAt của SaleCommission/SharedSaleCommission mới. Không đổi schema/index hoặc payroll snapshot; không cập nhật earnedAt bút toán cũ. CashEntry.day/Payment và ngày hóa đơn giữ nguyên.

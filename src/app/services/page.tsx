@@ -1,3 +1,4 @@
+import { publicSpaScope } from '@/lib/tenant-state';
 import ValidatedForm from '@/components/validated-form';
 import Link from 'next/link';
 import PublicHeader from '@/components/public-header';
@@ -18,7 +19,7 @@ export default async function ServicesPage({ searchParams }: { searchParams?: Pr
   let failed = false;
   try {
     await connect();
-    const docs = await Service.find({ active: true }).select('_id name category price duration').sort({ price: 1 }).lean();
+    const docs = await Service.find({ ...(await publicSpaScope()), active: true }).select('_id name category price duration').sort({ price: 1 }).lean();
     categories = [...new Set(docs.map(s => s.category).filter(Boolean) as string[])];
     services = docs.filter(s => (!category || s.category === category) && (!search || s.name.toLocaleLowerCase('vi').includes(search.toLocaleLowerCase('vi'))))
       .map(s => ({ _id: String(s._id), name: s.name, category: s.category, price: s.price, duration: s.duration }));

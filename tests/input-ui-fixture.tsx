@@ -6,6 +6,7 @@ import ValidatedForm from '../src/components/validated-form';
 import {parseMoney} from '../src/lib/currency';
 import InvoiceDetail from '../src/components/invoice-detail';
 import Cashier from '../src/components/cashier';
+import PlatformSpas from '../src/components/platform-spas';
 const id='a'.repeat(24), customer='b'.repeat(24),service='c'.repeat(24);
 const fixture:any={user:{id,name:'Chủ spa kiểm thử',role:'OWNER',cashier:true},today:'2026-10-23',totals:{treatments:1,remaining:8,bookings:0,debt:0,credit:0,inflow:0},pages:{},staff:[{_id:id,name:'Nhân viên A',role:'OWNER',active:true}],customers:[{_id:customer,name:'Nguyễn Ánh',phone:'0900000000'}],services:[{_id:service,name:'Chăm sóc da',active:true,price:100000,duration:60}],products:[],productGroups:[],packageTemplates:[],appointments:[],invoices:[],deposits:[],allocations:[],cash:[],days:[],uses:[],audit:[],treatments:[{_id:'d'.repeat(24),customerId:customer,serviceId:service,name:'Gói chăm sóc da',status:'ACTIVE',remaining:8,totalSessions:10}]};
 const replace=history.replaceState.bind(history);history.replaceState=(...args)=>{replace(...args);window.dispatchEvent(new Event('urlchange'));};
@@ -85,8 +86,34 @@ function invoiceDeadlineDetail(){
 (window as any).__invoiceRequests=[];
 (window as any).__cashCardRequests=[];
 const cleanupPreview = new URLSearchParams(location.search).has('cleanupPreview');
+const platformRows:any[]=[{id:'1'.repeat(24),name:'Synthetic Spa Alpha',slug:'synthetic-alpha',active:true,publicEnabled:false,owners:[{id:'2'.repeat(24),name:'Synthetic Owner Alpha',email:'alpha@example.test',phone:'',active:true,updatedAt:'2026-10-23T00:00:00.000Z'}]}];
+(window as any).__disableOwnerExternally=()=>{const owner=platformRows[0].owners[0];owner.active=false;owner.updatedAt='2026-10-23T00:00:01.000Z';};
+(window as any).__platformRequests=[];
+let platformFailures=new URLSearchParams(location.search).has('platformFailure')?1:0;
 window.fetch=async(input:any,options:any)=>{
  await new Promise(resolve=>setTimeout(resolve,35));
+ if(String(input).startsWith('/api/platform/spas')){
+  if(options?.method==='POST'){
+   const command=JSON.parse(options.body),data=command.data;
+   (window as any).__platformRequests.push({...command,key:options.headers['Idempotency-Key']});
+   if(platformFailures-->0)return Response.json({error:'Lỗi tổng hợp; có thể thử lại.'},{status:503});
+   if(command.action==='createSpa')platformRows.push({id:'3'.repeat(24),name:data.name,slug:data.slug,active:true,publicEnabled:data.publicEnabled,owners:[{id:'4'.repeat(24),name:data.owner.name,email:data.owner.email||'',phone:data.owner.phone||'',active:true,updatedAt:'2026-10-23T00:00:00.000Z'}]});
+   const spa=platformRows.find(row=>row.id===data.spaId);
+   if(command.action==='setSpaStatus')spa.active=data.active;
+   if(command.action==='updateSpa')Object.assign(spa,{name:data.name,slug:data.slug,publicEnabled:data.publicEnabled});
+   if(['updateOwner','setOwnerStatus'].includes(command.action)){
+    const owner=spa.owners.find((row:any)=>row.id===data.ownerId);
+    if(owner.updatedAt!==data.expectedUpdatedAt)return Response.json({error:'Thông tin OWNER đã thay đổi. Tải lại trước khi lưu.'},{status:409});
+    if(command.action==='updateOwner')Object.assign(owner,{name:data.name,email:data.email||'',phone:data.phone||''});
+    else owner.active=data.active;
+    owner.updatedAt=new Date(+new Date(owner.updatedAt)+1).toISOString();
+   }
+   return Response.json({ok:true});
+  }
+  const params=new URL(String(input),location.origin).searchParams,search=(params.get('search')||'').toLowerCase(),status=params.get('status');
+  const rows=platformRows.filter(row=>(row.name.toLowerCase().includes(search)||row.slug.includes(search))&&(status==='all'||(status==='active'?row.active:!row.active)));
+  return Response.json({rows,total:rows.length,page:1});
+ }
  if(new URLSearchParams(location.search).has('productCards')&&String(input).startsWith('/api/products?')){
   const rows=[
    {_id:'7'.repeat(24),name:'Dầu gội chăm sóc tóc với tên sản phẩm rất dài để kiểm tra xuống dòng tự nhiên trên điện thoại',imageUrl:'/api/product-images/'+'a'.repeat(24)},
@@ -123,4 +150,4 @@ window.fetch=async(input:any,options:any)=>{
  return new Response(JSON.stringify(String(input).startsWith('/api/cash-cards')?{cards:[],uses:[],total:0,useTotal:0}:String(input).startsWith('/api/invoices/')?invoiceDeadlineDetail():String(input).includes('/api/workspace')?fixture:{customers:fixture.customers,total:1,page:1}),{status:200,headers:{'Content-Type':'application/json'}});
 };
 function Harness(){const [saved,setSaved]=React.useState('');return <><Workspace/><aside id="money-test" style={{margin:20,padding:20,background:'white'}}><h2>Kiểm thử tiền</h2><ValidatedForm onSubmit={e=>{e.preventDefault();setSaved(String(parseMoney(String(new FormData(e.currentTarget).get('amount')))));}}><label>Số tiền<MoneyInput name="amount" required/></label><label>Ghi chú<textarea name="note"/></label><button>Lưu tiền kiểm thử</button></ValidatedForm><output id="saved-money">{saved}</output><p>Dữ liệu minh họa trong bộ nhớ, không kết nối database.</p></aside></>;}
-createRoot(document.getElementById('root')!).render(location.pathname === '/pre-service' ? <AdvanceInvoiceHarness/> : location.pathname === '/repeated-services' ? <RepeatedServiceHarness/> : location.pathname === '/split-payment' ? <PaymentHarness/> : location.pathname === '/invoice-detail' ? <InvoiceDetail record={{kind:'invoice',id}} onClose={()=>{}} onInvoice={()=>{}} onEdit={()=>{}}/> : <Harness/>);
+createRoot(document.getElementById('root')!).render(location.pathname === '/platform' ? <PlatformSpas/> : location.pathname === '/pre-service' ? <AdvanceInvoiceHarness/> : location.pathname === '/repeated-services' ? <RepeatedServiceHarness/> : location.pathname === '/split-payment' ? <PaymentHarness/> : location.pathname === '/invoice-detail' ? <InvoiceDetail record={{kind:'invoice',id}} onClose={()=>{}} onInvoice={()=>{}} onEdit={()=>{}}/> : <Harness/>);

@@ -1,4 +1,77 @@
 import {test,expect} from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+
+test('platform administration provisions privately and edits, suspends and revokes only the selected spa owner',async({page})=>{
+ await page.goto('/platform');
+ await expect(page.getByRole('heading',{name:'Synthetic Spa Alpha',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Tạo spa',exact:true}).click();
+ await page.getByLabel('Tên spa',{exact:true}).fill('Synthetic Spa Beta');
+ await page.getByLabel('Slug',{exact:true}).fill('synthetic-beta');
+ await expect(page.getByLabel('Bật trang công khai')).not.toBeChecked();
+ await page.getByLabel('Tên OWNER',{exact:true}).fill('Synthetic Owner Beta');
+ await page.getByLabel('Email OWNER',{exact:true}).fill('beta@example.test');
+ await page.getByLabel('Mật khẩu ban đầu').fill(randomUUID());
+ await page.getByRole('button',{name:'Lưu spa',exact:true}).click();
+ const beta=page.locator('.platform-spa').filter({has:page.getByRole('heading',{name:'Synthetic Spa Beta',exact:true})});
+ await expect(beta).toBeVisible(); await expect(beta).toContainText('Synthetic Owner Beta');
+ page.on('dialog',dialog=>dialog.accept());
+ await beta.getByRole('button',{name:'Tạm ngưng',exact:true}).click();
+ await expect(beta.locator('.badge')).toHaveText('Tạm ngưng');
+ await beta.getByRole('button',{name:'Kích hoạt lại',exact:true}).click();
+ await expect(beta.locator('.badge')).toHaveText('Đang hoạt động');
+ await beta.getByRole('button',{name:'Sửa spa',exact:true}).click();
+ await page.getByLabel('Slug',{exact:true}).fill('synthetic-beta-renamed');
+ await page.getByRole('button',{name:'Lưu spa',exact:true}).click();
+ await expect(beta).toContainText('synthetic-beta-renamed');
+ await beta.getByRole('button',{name:'Sửa OWNER',exact:true}).click();
+ await page.getByLabel('Tên OWNER',{exact:true}).fill('Updated Owner Beta');
+ await expect(page.getByLabel('Tài khoản hoạt động',{exact:true})).toHaveCount(0);
+ await page.getByRole('button',{name:'Lưu OWNER',exact:true}).click();
+ await expect(beta).toContainText('Updated Owner Beta');
+ await beta.getByRole('button',{name:'Vô hiệu hóa OWNER',exact:true}).click();
+ await expect(beta.getByRole('button',{name:'Kích hoạt OWNER',exact:true})).toBeVisible();
+ await beta.getByRole('button',{name:'Thu hồi phiên',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.__platformRequests.filter(row=>row.action==='revokeOwnerSessions').length)).toBe(1);
+ const commands=await page.evaluate(()=>window.__platformRequests);
+ expect(commands[0].data.publicEnabled).toBe(false); expect(commands[0].data.owner.role).toBeUndefined();
+ for(const row of commands.slice(1))expect(row.data.spaId).toBe('3'.repeat(24));
+ expect(commands.find(row=>row.action==='updateOwner').data.ownerId).toBe('4'.repeat(24));
+ expect(commands.find(row=>row.action==='updateOwner').data.active).toBeUndefined();
+ expect(commands.find(row=>row.action==='setOwnerStatus').data.expectedUpdatedAt).toBeTruthy();
+ await page.getByLabel('Tìm spa',{exact:true}).fill('Alpha');
+ await expect(page.locator('.platform-spa')).toHaveCount(1); await expect(page.locator('.platform-spa')).toContainText('Synthetic Owner Alpha');
+ await page.getByLabel('Trạng thái').selectOption('suspended');
+ await expect(page.getByText('Không có spa phù hợp.',{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('stale owner profile form reports conflict and never submits an active flag',async({page})=>{
+ await page.goto('/platform');
+ await page.getByRole('button',{name:'Sửa OWNER',exact:true}).click();
+ await page.getByLabel('Tên OWNER',{exact:true}).fill('Stale owner edit');
+ await page.evaluate(()=>window.__disableOwnerExternally());
+ page.on('dialog',dialog=>dialog.accept());
+ await page.getByRole('button',{name:'Lưu OWNER',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('Thông tin OWNER đã thay đổi');
+ const command=await page.evaluate(()=>window.__platformRequests.at(-1));
+ expect(command.data.active).toBeUndefined();expect(command.data.expectedUpdatedAt).toBe('2026-10-23T00:00:00.000Z');
+});
+
+test('platform provisioning keeps the form after failure and retries with the same idempotency key',async({page})=>{
+ await page.goto('/platform?platformFailure=1');
+ await page.getByRole('button',{name:'Tạo spa',exact:true}).click();
+ await page.getByLabel('Tên spa',{exact:true}).fill('Synthetic retry spa');
+ await page.getByLabel('Slug',{exact:true}).fill('synthetic-retry');
+ await page.getByLabel('Tên OWNER',{exact:true}).fill('Synthetic retry owner');
+ await page.getByLabel('Email OWNER',{exact:true}).fill('retry@example.test');
+ await page.getByLabel('Mật khẩu ban đầu').fill(randomUUID());
+ await page.getByRole('button',{name:'Lưu spa',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('Lỗi tổng hợp');
+ await expect(page.getByLabel('Tên spa',{exact:true})).toHaveValue('Synthetic retry spa');
+ await page.getByRole('button',{name:'Lưu spa',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Synthetic retry spa',exact:true})).toBeVisible();
+ const requests=await page.evaluate(()=>window.__platformRequests); expect(requests).toHaveLength(2); expect(requests[0].key).toBe(requests[1].key);
+});
 
 for(const width of [320,360,390,430,1440])test(`product cards keep thumbnail beside content at ${width}px`,async({page},testInfo)=>{
  await page.setViewportSize({width,height:900});
@@ -9,6 +82,7 @@ for(const width of [320,360,390,430,1440])test(`product cards keep thumbnail bes
  const cards=page.locator('article.product-card');await expect(cards).toHaveCount(3);
  const first=cards.first(),image=first.locator('.product-image-wrap'),body=first.locator(width<=700?'.product-card-top':'.product-card-body');
  await expect(first.locator('.product-thumb')).toBeVisible();
+ await expect(first.locator('.product-thumb')).toHaveAttribute('src','/api/product-images/v2/'+'a'.repeat(24));
  await expect.poll(()=>first.locator('.product-thumb').evaluate(el=>el.naturalWidth)).toBe(120);
  const photo=await image.boundingBox(),content=await body.boundingBox(),name=await first.locator('.product-card-top strong').boundingBox();
  expect(photo.width).toBe(72);expect(photo.height).toBe(72);

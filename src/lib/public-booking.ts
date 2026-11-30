@@ -1,9 +1,10 @@
+import { assertSpaActive } from './tenant-state';
 import { CUSTOMER_ACCESS_NOTICE } from './customer-access';
 import mongoose from 'mongoose';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from './auth';
-import { Appointment, Audit, Control, Customer, Idempotency, Service, User, Notification } from './models';
+import { Appointment, Audit, Control, Spa, Customer, Idempotency, Service, User, Notification } from './models';
 import { ensure, withinArrivalHours } from './rules';
 import { assertWritesAllowed } from './write-freeze';
 
@@ -32,6 +33,8 @@ export async function reservePublicBooking(raw: unknown, actor: Actor | null, ke
       const scope = { spaId: service.spaId };
       // Serialize with internal appointment changes using the same guard.
       const guard = await Control.findOneAndUpdate(scope, { $inc: { revision: 1 } }, { session, returnDocument: 'after' });
+      await assertSpaActive(service.spaId, session);
+      ensure(await Spa.exists({ _id: service.spaId, publicEnabled: true }).session(session), 'Spa chưa bật đặt lịch công khai.', 403);
       ensure(guard, 'Spa chưa sẵn sàng nhận lịch trực tuyến.', 503);
       const currentUser = actor ? await User.findOne({ ...scope, _id: actor.id, active: true }).session(session) : null;
       if (actor) ensure(currentUser, 'Tài khoản không hoạt động hoặc không thuộc spa này.', 403);

@@ -4,10 +4,12 @@ import mongoose, { type ClientSession } from 'mongoose';
 import { ActivityNotification, Appointment, Control, Customer, Day, Notification, Service, User } from './models';
 import { spaDay } from './rules';
 import { formatCurrency } from './currency';
+import { spaIsActive } from './tenant-state';
 
 export async function queueInvoiceNotifications(invoice: any, session: ClientSession) {
   if (invoice.openingBalance) return;
   const scope = { spaId: invoice.spaId };
+  if (!await spaIsActive(scope.spaId, session)) return;
   const customer = await Customer.findOne({ ...scope, _id: invoice.customerId }).session(session);
   const owners = await User.find({ ...scope, active: true, role: 'OWNER' }).session(session);
   for (const owner of owners) {
@@ -22,6 +24,7 @@ export async function queueInvoiceNotifications(invoice: any, session: ClientSes
 
 export async function queueAppointmentCreatedNotifications(appointment: any, session: ClientSession) {
   const scope = { spaId: appointment.spaId };
+  if (!await spaIsActive(scope.spaId, session)) return;
   const recipients = await User.find({
     ...scope,
     active: true,
@@ -64,6 +67,7 @@ export async function queueClosingReminders(now = new Date(), spaId?: string) {
     const count = await mongoose.connection.transaction(async session => {
       const guard = await Control.findOneAndUpdate({ spaId }, { $inc: { revision: 1 } }, { session, returnDocument: 'after' });
       if (!guard) return 0;
+      if (!await spaIsActive(spaId, session)) return 0;
       const closed = await Day.findOne({ spaId, day }).session(session);
       if (closed?.status === 'CLOSED') return 0;
       let created = 0;
@@ -98,6 +102,7 @@ export async function queueAppointmentReminders(now = new Date(), spaId?: string
       const scope = { spaId: candidate.spaId };
       const guard = await Control.findOneAndUpdate(scope, { $inc: { revision: 1 } }, { session, returnDocument: 'after' });
       if (!guard) return 0;
+      if (!await spaIsActive(scope.spaId, session)) return 0;
       const visit = await Appointment.findOne({ ...scope, _id: candidate._id, status: 'CONFIRMED',
         startAt: { $gt: now, $lte: new Date(now.getTime() + 10 * 60_000) } }).session(session);
       if (!visit) return 0;

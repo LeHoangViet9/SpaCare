@@ -6,6 +6,7 @@ import { User, LoginAttempt, Session } from '../src/lib/models';
 let cookieCount = 0;
 mock.module('next/headers', { namedExports: { cookies: async () => ({ set: () => { cookieCount++; } }) } });
 mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
+mock.module('../src/lib/tenant-login.ts', { namedExports: { issueTenantSession: async(user:any, tokenHash:string, expiresAt:Date) => Session.create({spaId:user.spaId,userId:user._id,tokenHash,expiresAt}) } });
 const { POST } = await import('../src/app/api/auth/login/route');
 let filter: any, throttle: any, found = true, sessionCount = 0;
 (User as any).findOne = (query: any) => { filter = query; return { select: async () => found ? {

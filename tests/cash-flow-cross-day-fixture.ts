@@ -106,6 +106,7 @@ for (const model of allModels) {
   catch (error) { for (const key of Object.keys(state)) state[key] = before[key]; throw error; }
 };
 state.User.push({ _id: ownerId, spaId, name: actor.name, role: 'OWNER', active: true });
+state.Spa=[{_id:spaId,active:true}];
 state.Control.push({ _id: 'c'.repeat(24), spaId, revision: 0 });
 const oldBook = { _id: 'd'.repeat(24), spaId, day: oldDay, status: 'CLOSED', opening: 100, expected: 1100, bankNet: 2000, counted: 1100, difference: 0 };
 state.Day.push(clone(oldBook), { _id: 'e'.repeat(24), spaId, day: today, status: 'OPEN', opening: 500 });

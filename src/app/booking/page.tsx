@@ -1,3 +1,4 @@
+import { publicSpaScope } from '@/lib/tenant-state';
 import PublicHeader from '@/components/public-header';
 import PublicFooter from '@/components/public-footer';
 import BookingForm from '@/components/booking-form';
@@ -26,7 +27,7 @@ export default async function BookingPage({
 
   try {
     await connect();
-    const docs = await Service.find({ active: true })
+    const docs = await Service.find({ ...(await publicSpaScope()), active: true })
       .select('_id name category price duration')
       .sort({ price: 1 })
       .lean();

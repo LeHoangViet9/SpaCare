@@ -1,3 +1,4 @@
+import { productImageUrl } from '../src/lib/product-image-url.ts';
 import {execFileSync} from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,7 +19,7 @@ const {readWorkspace}=await tsImport('../src/lib/workspace-read.ts',import.meta.
 const models=await tsImport('../src/lib/models.ts',import.meta.url);
 
 const rules=await tsImport('../src/lib/rules.ts',import.meta.url);const {ensure}=rules;
-const {readProducts}=load('../src/lib/product-read.ts',{'./navigation':{canViewPage},'./models':models,'./product-rules':{canViewProducts,canManageProducts,productQuery},'./workspace-query':{literalPattern},'./rules':rules});
+const {readProducts}=load('../src/lib/product-read.ts',{'./product-image-url':{productImageUrl},'./navigation':{canViewPage},'./models':models,'./product-rules':{canViewProducts,canManageProducts,productQuery},'./workspace-query':{literalPattern},'./rules':rules});
 const {failure}=load('../src/lib/http.ts',{'./logger':{log:()=>{},requestId:()=> 'OFFLINE'},'./rules':rules,'zod':{ZodError},'./db':{DatabaseUnavailableError:class extends Error{}}});
 const staff={id:'a'.repeat(24),spaId:'b'.repeat(24),name:'Synthetic',role:'STAFF',cashier:false};
 function load(file,imports){
@@ -78,6 +79,7 @@ test('actor revalidates active same-spa user from hashed session, not cookie rol
    Session:{findOne:async q=>{assert.equal(q.tokenHash,'HASHED_SYNTHETIC');assert.ok(q.expiresAt.$gt instanceof Date);return {userId:staff.id,spaId:staff.spaId};}},
    User:{findOne:async q=>{assert.equal(q.active,true);assert.equal(q.spaId,staff.spaId);return enabled?{...staff,_id:staff.id,active:true}:null;}}
   },
+  './tenant-state':{assertSpaActive:async spaId=>assert.equal(spaId,staff.spaId)},
   './rules':{ensure},'./request-origin':{isTrustedRequestOrigin:()=>true}
  });
  assert.equal((await auth.actor()).role,'STAFF');enabled=false;await assert.rejects(auth.actor(),e=>e.status===401);

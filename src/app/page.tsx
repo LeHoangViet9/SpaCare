@@ -1,3 +1,4 @@
+import { publicSpaScope } from '@/lib/tenant-state';
 import Link from 'next/link';
 import PublicHeader from '@/components/public-header';
 import PublicFooter from '@/components/public-footer';
@@ -14,7 +15,7 @@ export default async function HomePage() {
   let failed = false;
   try {
     await connect();
-    const docs = await Service.find({ active: true }).select('_id name category price duration').limit(6).lean();
+    const docs = await Service.find({ ...(await publicSpaScope()), active: true }).select('_id name category price duration').limit(6).lean();
     services = docs.map(s => ({ _id: String(s._id), name: s.name, category: s.category, price: s.price, duration: s.duration }));
   } catch { failed = true; }
   const user = await userPromise;

@@ -1,3 +1,4 @@
+import { Spa } from '../src/lib/models';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
 import mongoose from 'mongoose';
@@ -18,6 +19,7 @@ const {ActivityNotification,Notification,PushDevice,Session,User}=await import('
 (mongoose as any).connect=()=>assert.fail('No database connection allowed');
 let role='STAFF',active=true;const spaId='a'.repeat(24),userId='b'.repeat(24),noticeId='c'.repeat(24);
 (Session as any).findOne=async()=>({userId,spaId});
+(Spa as any).findOne=()=>({select:()=>({session:async()=>({_id:'synthetic-spa'}),then:(resolve:any)=>Promise.resolve({_id:'synthetic-spa'}).then(resolve)})});
 (User as any).findOne=async()=>active?{_id:userId,spaId,role,active,name:'Fixture'}:null;
 let reads:any[]=[];let writes:any[]=[];
 for(const model of [Notification,ActivityNotification]){

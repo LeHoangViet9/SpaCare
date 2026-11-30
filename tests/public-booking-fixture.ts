@@ -1,3 +1,4 @@
+import { Spa } from '../src/lib/models';
 import assert from 'node:assert/strict';
 import { publicBookingInput, reservePublicBooking } from '../src/lib/public-booking';
 import mongoose from 'mongoose';
@@ -32,6 +33,8 @@ let notifications = 0;
 };
 const key = randomUUID();
 (mongoose as any).startSession = async () => ({ withTransaction: async (fn: any) => fn(), endSession: async () => {} });
+(Spa as any).findOne=()=>({select:()=>query({_id:'spa'})});
+(Spa as any).exists=()=>query({_id:'spa'});
 (Service as any).findOne = () => query({ _id: data.serviceId, spaId: 'spa', duration: 60, name: 'Service' });
 (Control as any).findOneAndUpdate = () => query({ revision: 1 });
 (Idempotency as any).findOne = () => query(previous);

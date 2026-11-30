@@ -1,5 +1,13 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Quản trị nền tảng Spa — 30/11/2026
+
+CONFIRMED bổ sung theo yêu cầu sửa review: không lưu verifier mật khẩu nhanh trong fingerprint; suspend chặn tạo event/reminder và gửi event đã chờ. Sửa thông tin OWNER không đổi active; bật/tắt là thao tác riêng có phiên bản và trả 409 khi cũ. URL ảnh mới phải đi qua guard; purge/invalidate cache URL cũ là cổng phát hành bắt buộc, không thực hiện thao tác Production trong phiên này.
+
+CONFIRMED theo yêu cầu mới nhất: SpaCare tự cấp spa và OWNER, không đăng ký spa công khai. Chỉ PLATFORM_ADMIN quản trị danh sách, tạo spa/OWNER/Control nguyên tử, sửa slug/thông tin/công khai, tạm ngưng/kích hoạt và quản lý OWNER/thu hồi phiên theo spa. OWNER và STAFF không có quyền nền tảng. Không xóa cứng spa hoặc dữ liệu nghiệp vụ; ghi audit không chứa bí mật. Yêu cầu này mở rộng mô hình ba vai trò tenant, không nâng OWNER thành quyền toàn hệ thống.
+
+PROPOSED kỹ thuật: identity/session nền tảng tách collection và cookie; bootstrap nội bộ có dry-run và xác nhận môi trường. Xem [PLATFORM_SPA_ADMIN.md](PLATFORM_SPA_ADMIN.md).
+
 ## Chọn nhân viên bán sản phẩm — 29/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED theo yêu cầu người dùng: Thu ngân có sản phẩm phải chọn Nhân viên bán sản phẩm từ nhân sự active cùng spa; STAFF mặc định chọn mình ở giao diện, OWNER hoặc tài khoản có quyền thu ngân được chọn người khác. Backend xác thực tài khoản được chọn và quyền người thao tác, không tự thay lựa chọn thiếu bằng người đăng nhập. Người thao tác giao dịch và người bán/nhận hoa hồng lưu riêng; hoa hồng vẫn cố định 5% phần thực thu sản phẩm, không gồm dịch vụ/gói. Không hồi tố lịch sử hoặc thay quyền bán/thu tiền hiện hành. Yêu cầu này thay riêng quy tắc tự lấy người thao tác làm người bán ở phần hoa hồng sản phẩm bên dưới.

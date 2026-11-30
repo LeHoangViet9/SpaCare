@@ -28,8 +28,38 @@ export const Spa =
   mongoose.models.Spa ||
   mongoose.model(
     'Spa',
-    new Schema({ name: String, timezone: { type: String, default: 'Asia/Ho_Chi_Minh' } }),
+    new Schema({ name: String, timezone: { type: String, default: 'Asia/Ho_Chi_Minh' },
+      slug: { type: String, match: /^[a-z0-9]+(?:-[a-z0-9]+)*$/, maxlength: 63 },
+      active: { type: Boolean, default: true }, publicEnabled: { type: Boolean, default: false },
+    }, { timestamps: true, strict: 'throw', versionKey: false }).index({ slug: 1 },
+      { unique: true, name: 'spa_slug_present', partialFilterExpression: { slug: { $type: 'string' } } }),
   );
+
+// Platform identities never belong to a tenant and never use tenant sessions.
+function platformModel(name: string, fields: Record<string, unknown>, indexes: [Record<string, 1 | -1>, Record<string, unknown>?][] = []) {
+  const schema = new Schema<any>(fields, { timestamps: true, strict: 'throw', versionKey: false });
+  for (const [keys, options] of indexes) schema.index(keys, options || {});
+  return mongoose.models[name] || mongoose.model(name, schema);
+}
+export const PlatformAdmin = platformModel('PlatformAdmin', {
+  name: { type: String, required: true }, email: { type: String, required: true },
+  role: { type: String, enum: ['PLATFORM_ADMIN'], required: true },
+  passwordHash: { type: String, required: true, select: false },
+  active: { type: Boolean, default: true }, revision: { type: Number, default: 0 }, bootstrapKey: String,
+}, [[{ email: 1 }, { unique: true }], [{ bootstrapKey: 1 }, { unique: true, partialFilterExpression: { bootstrapKey: { $type: 'string' } } }]]);
+export const PlatformSession = platformModel('PlatformSession', {
+  adminId: id, tokenHash: { type: String, required: true, select: false }, expiresAt: { type: Date, required: true },
+}, [[{ tokenHash: 1 }, { unique: true }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]]);
+export const PlatformAudit = platformModel('PlatformAudit', {
+  actorId: id, targetSpaId: id, targetOwnerId: optionalId,
+  action: { type: String, enum: ['createSpa', 'updateSpa', 'setSpaStatus', 'updateOwner', 'setOwnerStatus', 'revokeOwnerSessions'], required: true },
+  details: { type: Schema.Types.Mixed, required: true },
+}, [[{ targetSpaId: 1, createdAt: -1 }]]);
+export const PlatformRequest = platformModel('PlatformRequest', {
+  actorId: id, key: { type: String, required: true }, fingerprint: { type: String, required: true },
+  fingerprintVersion: { type: Number, enum: [2], required: true },
+  credentialHash: { type: String, select: false }, result: Schema.Types.Mixed,
+}, [[{ actorId: 1, key: 1 }, { unique: true }]]);
 
 export const User = model(
   'User',
@@ -428,7 +458,7 @@ export const Migration =
 
 export const Notification = model('Notification', {
   userId: id, appointmentId: id, title: String, body: String, url: String, readAt: Date,
-  pushState: { type: String, enum: ['PENDING', 'SENT'], default: 'PENDING' },
+  pushState: { type: String, enum: ['PENDING', 'SENT', 'SKIPPED'], default: 'PENDING' },
   nextAttemptAt: { type: Date, default: Date.now }, attempts: { type: Number, default: 0 },
 }, [[{ spaId: 1, userId: 1, appointmentId: 1 }, { unique: true }],
   [{ spaId: 1, userId: 1, createdAt: -1 }], [{ pushState: 1, nextAttemptAt: 1 }]]);
@@ -438,7 +468,7 @@ export const ActivityNotification = model('ActivityNotification', {
   userId: id, eventKey: { type: String, required: true },
   kind: { type: String, enum: ['INVOICE_CREATED', 'DAY_CLOSE', 'APPOINTMENT_REMINDER'], required: true },
   invoiceId: optionalId, appointmentId: optionalId, appointmentStartAt: Date, day: String, title: String, body: String, url: String, readAt: Date,
-  pushState: { type: String, enum: ['PENDING', 'SENT'], default: 'PENDING' },
+  pushState: { type: String, enum: ['PENDING', 'SENT', 'SKIPPED'], default: 'PENDING' },
   nextAttemptAt: { type: Date, default: Date.now }, attempts: { type: Number, default: 0 },
 }, [[{ spaId: 1, userId: 1, eventKey: 1 }, { unique: true }],
   [{ spaId: 1, userId: 1, createdAt: -1 }], [{ pushState: 1, nextAttemptAt: 1 }]]);
@@ -449,6 +479,7 @@ export const PushDevice = model('PushDevice', {
 }, [[{ endpoint: 1 }, { unique: true }], [{ spaId: 1, userId: 1 }]]);
 
 export const allModels = [
+  PlatformAdmin, PlatformSession, PlatformAudit, PlatformRequest,
   DiscountProgram,
   InvoiceAdjustment,
   ServiceGroup,
