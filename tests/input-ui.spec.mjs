@@ -22,6 +22,40 @@ for (const slug of ['spa-a','spa-b']) test(`public spa ${slug} preserves scoped 
  await expect(page.getByRole('link',{name:'Về trang chủ',exact:true})).toHaveAttribute('href',`/s/${slug}`);
 });
 
+test('commission cards group product amounts, labeled people and payroll badges without source IDs',async({page},testInfo)=>{
+ await page.goto('/workspace/commission?cleanupPreview=1&commissionLayout=1');
+ const records=page.locator('.commission-record');await expect(records).toHaveCount(4);
+ const first=records.first();
+ await expect(first.getByRole('heading',{name:'SYNTHETIC Product 1'})).toBeVisible();
+ await expect(first.locator('.commission-amount')).toHaveText('2.500 đ');
+ await expect(first.locator('.commission-kind')).toHaveText('Bán sản phẩm · Tỷ lệ: 5%');
+ await expect(first.locator('dl')).toContainText('Người nhậnNhân viên A');
+ await expect(first.locator('dl')).toContainText('Khách hàngKhách kiểm thử · 0900000000');
+ await expect(first.locator('time')).toHaveAttribute('datetime','2026-10-23T05:00:00Z');
+ await expect(first.locator('time')).toContainText('12:00');
+ await expect(first.locator('.badge.pending')).toHaveText('Chưa được ghi nhận trong bảng lương');
+ await expect(records.nth(1).locator('.badge.draft')).toHaveText('Đã có trong bản nháp · Chưa chốt lương');
+ await expect(records.nth(1).locator('.commission-kind')).toContainText('Quỹ 5% · Chia đều 2 người');
+ await expect(records.nth(2).locator('.badge.settled')).toHaveText('Đã chi · 2026-10');
+ await expect(records.nth(2).getByRole('button',{name:'Xem hóa đơn'})).toHaveCount(0);
+ await expect(records.nth(3).locator('.commission-amount.negative')).toHaveText('-1.250 đ');
+ await expect(records.nth(3).locator('.commission-kind')).toContainText('Điều chỉnh hóa đơn');
+ await expect(records.nth(3).locator('.badge.settled')).toHaveText('Đã duyệt · 2026-10');
+ await expect(records.nth(3).locator('dl')).toContainText('Khách hàngChưa ghi nhận');
+ for(const record of await records.all()){
+  await expect(record).not.toContainText('#');await expect(record).not.toContainText('02f675');
+  expect(await record.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+ }
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ const bounds=await first.boundingBox();expect(bounds.height).toBeLessThan(300);
+ const second=await records.nth(1).boundingBox();
+ if(testInfo.project.name==='desktop')expect(Math.abs(bounds.y-second.y)).toBeLessThan(2);
+ else expect(second.y).toBeGreaterThan(bounds.y+bounds.height);
+ await page.screenshot({path:testInfo.outputPath('commission-cards.png'),fullPage:true});
+ await first.getByRole('button',{name:'Xem hóa đơn',exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>window.__invoiceRequests)).toContain('/api/invoices/'+ 'a'.repeat(24)+'?signaturePage=1');
+});
+
 test('commission details preserve payroll states and open the invoice ID rather than the service source', async ({page}) => {
  await page.goto('/workspace/commission?cleanupPreview=1');
  const records = page.locator('.payroll-record');

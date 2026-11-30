@@ -312,3 +312,32 @@ form {
 .program-confirm-delete { background:#a3433e; border-color:#a3433e; color:#fff; }
 @media (max-width:640px) { .discount-program-manager .section-head { flex-wrap:wrap; } .program-card { grid-template-columns:1fr; gap:12px; padding:14px; } .program-row-actions { justify-content:flex-end; } .program-row-actions .program-switch { margin-right:auto; } .program-editor { padding:14px; } .program-form-fields { grid-template-columns:1fr; } }
 @media (prefers-reduced-motion:reduce) { .program-switch-thumb { transition:none; } }
+
+/* Commission cards: keep the title/amount together and details close to their labels. */
+.payroll-records.commission-records { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; align-items:stretch; }
+.payroll-record.commission-record { display:flex; flex-direction:column; min-width:0; padding:14px 16px; }
+.commission-record-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; align-items:start; }
+.commission-record-heading h4 { margin:0; font-size:16px; line-height:1.4; overflow-wrap:anywhere; }
+.commission-record .commission-amount { font-size:18px; line-height:1.3; white-space:nowrap; }
+.commission-kind { margin-top:4px; font-size:12px; color:var(--muted); }
+.commission-record .commission-record-meta { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 14px; margin:10px 0; line-height:1.4; }
+.commission-record-meta > div { min-width:0; }
+.commission-record .commission-record-meta dt { color:var(--muted); font-size:12px; }
+.commission-record .commission-record-meta dd { margin:2px 0 0; text-align:left; font-size:14px; overflow-wrap:anywhere; }
+.commission-record-time { grid-column:1/-1; }
+.commission-customer-phone { color:var(--muted); }
+.commission-record-footer { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:10px; margin-top:auto; padding:10px 0 0; border-top:1px solid var(--line); }
+.commission-record .commission-payroll-badge { font-size:12px; line-height:1.4; white-space:normal; padding:5px 8px; }
+.commission-payroll-badge.pending { background:#fff3e5; color:#8b542d; }
+.commission-payroll-badge.draft { background:var(--sage); color:var(--green); }
+.commission-payroll-badge.settled { background:#e4efe6; color:var(--green); }
+.commission-record-footer button { flex:none; font-size:13px; padding:7px 10px; }
+@media (max-width:1100px) { .payroll-records.commission-records { grid-template-columns:minmax(0,1fr); } }
+@media (max-width:640px) {
+  .payroll-record.commission-record { padding:12px; }
+  .commission-record-heading { gap:8px; }
+  .commission-record .commission-amount { font-size:17px; }
+  .commission-record .commission-record-meta { grid-template-columns:minmax(0,1fr); gap:5px; }
+  .commission-record-meta > div { display:grid; grid-template-columns:90px minmax(0,1fr); gap:6px; align-items:baseline; }
+  .commission-record .commission-record-meta dd { margin:0; }
+}
