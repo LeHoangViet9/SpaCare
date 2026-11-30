@@ -12,6 +12,7 @@ import PublicFooter from '../src/components/public-footer';
 const id='a'.repeat(24), customer='b'.repeat(24),service='c'.repeat(24);
 const fixture:any={user:{id,name:'Chủ spa kiểm thử',role:'OWNER',cashier:true},today:'2026-10-23',totals:{treatments:1,remaining:8,bookings:0,debt:0,credit:0,inflow:0},pages:{},staff:[{_id:id,name:'Nhân viên A',role:'OWNER',active:true}],customers:[{_id:customer,name:'Nguyễn Ánh',phone:'0900000000'}],services:[{_id:service,name:'Chăm sóc da',active:true,price:100000,duration:60}],products:[],productGroups:[],packageTemplates:[],appointments:[],invoices:[],deposits:[],allocations:[],cash:[],days:[],uses:[],audit:[],treatments:[{_id:'d'.repeat(24),customerId:customer,serviceId:service,name:'Gói chăm sóc da',status:'ACTIVE',remaining:8,totalSessions:10}]};
 const replace=history.replaceState.bind(history);history.replaceState=(...args)=>{replace(...args);window.dispatchEvent(new Event('urlchange'));};
+if(new URLSearchParams(location.search).get('productCards')==='readonly')fixture.user={...fixture.user,role:'STAFF',cashier:false};
 if (new URLSearchParams(location.search).has('ledgerLayout')) {
  fixture.cash = ['REVERSAL','PAYMENT','DEPOSIT','INCOME','EXPENSE','PAYROLL','REFUND','CARD_SALE'].map((kind, index) => ({
   _id: String(index).repeat(24), originalId: id, kind, actorId: id, method: index % 2 ? 'CASH' : 'BANK_TRANSFER',
@@ -89,6 +90,15 @@ function invoiceDeadlineDetail(){
 const cleanupPreview = new URLSearchParams(location.search).has('cleanupPreview');
 window.fetch=async(input:any,options:any)=>{
  await new Promise(resolve=>setTimeout(resolve,35));
+ if(new URLSearchParams(location.search).has('productCards')&&String(input).startsWith('/api/products?')){
+  const rows=[
+   {_id:'7'.repeat(24),name:'Dầu gội chăm sóc tóc với tên sản phẩm rất dài để kiểm tra xuống dòng tự nhiên trên điện thoại',imageUrl:'/api/product-images/'+'a'.repeat(24)},
+   {_id:'8'.repeat(24),name:'Sản phẩm lỗi ảnh',imageUrl:'/api/product-images/'+'b'.repeat(24)},
+   {_id:'9'.repeat(24),name:'Sản phẩm chưa có ảnh',imageUrl:''},
+  ].map(row=>({...row,sku:'SYNTHETIC-PRODUCT-CARD-LONG-SKU-000001',groupId:'',price:50000,stock:12,unit:'chai',sizeMl:250,active:true,minStock:2,
+   origin:'Việt Nam',manufacturedOn:'2026-01-01',expiresOn:'2028-01-01',description:'Thông tin sản phẩm tổng hợp để kiểm tra bố cục.'}));
+  return Response.json({rows,products:rows,groups:[],page:1,total:rows.length,canManage:fixture.user.role==='OWNER'});
+ }
  if (new URLSearchParams(location.search).has('publicSpa') && String(input).startsWith('/api/s/')) {
   const body = JSON.parse(options.body);
   (window as any).__publicBooking = { url: String(input), body };
@@ -111,7 +121,8 @@ window.fetch=async(input:any,options:any)=>{
    {_id:'commission-2', invoiceId:customer, sourceId:service, category:'PACKAGE_SALE', serviceName:'Bán gói trong bản nháp', inDraft:true, amount:50000},
    {_id:'commission-3', sourceId:service, serviceName:'Dịch vụ đã chốt', payrollId:'payroll-1', payrollStatus:'PAID', payrollMonth:'2026-10', amount:10000},
   ]).map(row=>({...row,staffName:'Nhân viên A',earnedAt:'2026-10-23T05:00:00Z'}));
-  return Response.json({rows,services:[],people:[],page:1,total:rows.length,summary:commissionLayout?{serviceCommission:10000,saleCommission:26250,commission:36250,sessions:1,unsettled:27500}:{serviceCommission:20000,saleCommission:50000,commission:70000,sessions:2,unsettled:60000}});
+  const services=new URLSearchParams(location.search).get('productCards')==='payroll'?[{_id:service,name:'Dịch vụ đối chứng payroll',commission:10000,active:true}]:[];
+  return Response.json({rows,services,people:[],page:1,total:rows.length,summary:commissionLayout?{serviceCommission:10000,saleCommission:26250,commission:36250,sessions:1,unsettled:27500}:{serviceCommission:20000,saleCommission:50000,commission:70000,sessions:2,unsettled:60000}});
  }
  if (cleanupPreview && String(input).startsWith('/api/cash-cards?')) {
   const cards = ['PURCHASE','GIFT'].map((origin,index)=>({_id:String(index+1).repeat(24),customerId:customer,customerName:'Khách minh họa',customerPhone:'0900000000',amount:800000,balance:400000,origin,createdAt:'2026-10-23T05:00:00Z',...(origin==='GIFT'?{sourceInvoiceId:id}:{})}));

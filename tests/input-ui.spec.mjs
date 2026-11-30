@@ -1,5 +1,54 @@
 import {test,expect} from '@playwright/test';
 
+for(const width of [320,360,390,430,1440])test(`product cards keep thumbnail beside content at ${width}px`,async({page},testInfo)=>{
+ await page.setViewportSize({width,height:900});
+ await page.route('**/api/product-images/v2/**',route=>route.request().url().endsWith('a'.repeat(24))
+  ?route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="240"><rect width="120" height="240" fill="#e8eee5"/><rect x="35" y="40" width="50" height="160" rx="8" fill="#356454"/></svg>'})
+  :route.fulfill({status:404,body:''}));
+ await page.goto('/workspace/products?productCards=1');
+ const cards=page.locator('.product-workspace article.product-card');await expect(cards).toHaveCount(3);
+ const first=cards.first(),image=first.locator('.product-image-wrap'),body=first.locator('.product-card-body');
+ await expect(first.locator('.product-thumb')).toBeVisible();
+ await expect.poll(()=>first.locator('.product-thumb').evaluate(el=>el.naturalWidth)).toBe(120);
+ const photo=await image.boundingBox(),content=await body.boundingBox(),name=await first.locator('.product-name').boundingBox();
+ expect(photo.width).toBe(72);expect(photo.height).toBe(72);
+ expect(content.x).toBeGreaterThanOrEqual(photo.x+photo.width+8);expect(Math.abs(content.y-photo.y)).toBeLessThan(4);
+ if(width<=700){
+  await expect(first.locator('.product-thumb')).toHaveCSS('object-fit','contain');
+  expect(name.height).toBeGreaterThan(35);
+ }else await expect(first.locator('.product-thumb')).toHaveCSS('object-fit','cover');
+ for(const card of await cards.all()){
+  expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  const actions=await card.locator('.product-card-actions').boundingBox(),info=await card.locator('.product-card-body').boundingBox();
+  if(width<=700){expect(actions.y).toBeGreaterThanOrEqual(info.y+info.height);expect(actions.width).toBeGreaterThan(info.width);}
+  for(const button of await card.locator('.product-card-actions button').all()){
+   const bounds=await button.boundingBox();expect(bounds.height).toBeGreaterThanOrEqual(width<=700?44:36);expect(bounds.width).toBeGreaterThanOrEqual(width<=700?44:32);
+  }
+ }
+ await expect(cards.nth(1).locator('.product-thumb')).toBeHidden();
+ await expect(cards.nth(2).getByRole('img',{name:'Chưa có ảnh sản phẩm'})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ if(testInfo.project.name==='desktop'&&[390,1440].includes(width))await page.screenshot({path:testInfo.outputPath('product-card-'+width+'.png'),fullPage:true});
+ await first.getByRole('button',{name:'Sửa',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Sửa sản phẩm',exact:true})).toBeVisible();
+});
+
+test('product card viewing does not grant staff management actions',async({page})=>{
+ await page.goto('/workspace/products?productCards=readonly');
+ const cards=page.locator('.product-card');await expect(cards).toHaveCount(3);
+ await expect(cards.locator('.product-card-actions button')).toHaveCount(0);
+});
+
+test('product card layout does not change payroll service cards',async({page},testInfo)=>{
+ await page.goto('/workspace/commission?cleanupPreview=1&productCards=payroll');
+ const card=page.locator('.payroll-config .payroll-people > article');
+ await expect(card).toHaveCount(1);await expect(card).toContainText('Dịch vụ đối chứng payroll');
+ await expect(card).toHaveCSS('display','flex');
+ await expect(card).toHaveCSS('flex-direction',testInfo.project.name==='mobile'?'column':'row');
+ await expect(card).toHaveCSS('grid-template-columns','none');
+ await expect(page.locator('.product-workspace')).toHaveCount(0);
+});
+
 for (const slug of ['spa-a','spa-b']) test(`public spa ${slug} preserves scoped links and booking endpoint`, async ({page}, testInfo) => {
  await page.goto(`/s/${slug}/booking?publicSpa=1`);
  if (testInfo.project.name === 'mobile') {
