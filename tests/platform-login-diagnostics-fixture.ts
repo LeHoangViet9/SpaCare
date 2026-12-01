@@ -63,7 +63,7 @@ for (const stage of ['connect_db', 'write_login_attempt', 'find_platform_admin',
   await assert.rejects(platformLogin({ email, password }), error => error === injected, 'Rethrow the exact original error');
 }
 reset(); await checkFailure('check_origin', 403, 'DOMAIN_REJECTED', 'https://foreign.example.test'); assert.deepEqual(calls, []);
-reset(); process.env.APP_ORIGIN = `invalid ${secret}`; await checkFailure('check_origin', 500); process.env.APP_ORIGIN = 'http://localhost:3100';
+reset(); process.env.APP_ORIGIN = `invalid ${secret}`; await checkFailure('check_origin', 403, 'DOMAIN_REJECTED'); process.env.APP_ORIGIN = 'http://localhost:3100';
 reset(); failAt = 'connect_db'; thrown = new DatabaseUnavailableError('DB_AUTH_FAILED'); await checkFailure('connect_db', 503, 'DB_AUTH_FAILED');
 reset(); failAt = 'write_login_attempt'; thrown = Object.assign(new Error(secret), { code: 13 }); await checkFailure('write_login_attempt', 500, 'DB_UNAUTHORIZED');
 reset(); failAt = 'write_login_attempt'; thrown = Object.assign(new Error(secret), { code: 11000 }); await checkFailure('write_login_attempt', 409, 'DUPLICATE_KEY');
@@ -73,6 +73,12 @@ for (const mode of ['wrong_password', 'inactive', 'missing']) {
   await checkFailure('verify_password', 401, 'DOMAIN_REJECTED'); assert.equal(calls.at(-1), 'verify_password');
 }
 reset(); assert.equal((await request(undefined, '{}')).status, 400); assert.deepEqual(calls, []);
+process.env.VERCEL = '1'; process.env.VERCEL_ENV = 'preview';
+process.env.VERCEL_URL = 'spacare-1oy9m6nkh-hviet15.vercel.app';
+reset(); assert.equal((await request('https://' + process.env.VERCEL_URL, '{}')).status, 400); assert.deepEqual(calls, []);
+reset(); await checkFailure('check_origin', 403, 'DOMAIN_REJECTED', 'https://other-project.vercel.app'); assert.deepEqual(calls, []);
+process.env.VERCEL_ENV = 'production';
+reset(); await checkFailure('check_origin', 403, 'DOMAIN_REJECTED', 'https://' + process.env.VERCEL_URL); assert.deepEqual(calls, []);
 reset(); const response = await request(); assert.equal(response.status, 200); assert.deepEqual(await response.json(), { ok: true });
 assert.equal(response.headers.get('Cache-Control'), 'no-store, private');
 assert.equal(cookieWrites.length, 1); assert.equal(cookieWrites[0][0], 'spacare_platform_session');

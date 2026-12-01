@@ -1,4 +1,5 @@
 import { hash } from './password';
+import { isAllowedRequestOrigin } from './request-origin';
 export { hash, hashPassword, verifyPassword } from './password';
 import { cookies } from 'next/headers';
 import { connect } from './db';
@@ -72,9 +73,8 @@ export async function maybeActor(): Promise<Actor | null> {
 }
 
 export function checkOrigin(request: Request) {
-  const configured = process.env.APP_ORIGIN;
   ensure(
-    configured && request.headers.get('origin') === new URL(configured).origin,
+    isAllowedRequestOrigin(request.headers.get('origin'), process.env),
     'Nguồn yêu cầu không hợp lệ.',
     403,
   );

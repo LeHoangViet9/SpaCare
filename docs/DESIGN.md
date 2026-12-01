@@ -1,5 +1,9 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Origin Preview — 01/12/2026
+
+PROPOSED kỹ thuật: `request-origin.ts` tách allowlist thuần khỏi `auth.ts`; nguồn tin cậy là cấu hình server `APP_ORIGIN` và riêng Vercel Preview thêm `VERCEL_URL`/`VERCEL_BRANCH_URL` chính xác. Không suy từ request URL/header hoặc chấp nhận wildcard. Cấu hình sai bị bỏ qua, nguồn thiếu/null bị chặn. Không đổi schema, session, cookie hay xác thực mật khẩu. Kiểm thử thuần và handler login thật bao phủ domain deployment, nguồn ngoài/giả Host/Referer và Production.
+
 ## Giao diện quản trị nâng cấp — 01/12/2026
 
 Sidebar SpaCare, tổng quan số liệu thật, danh sách spa tìm/lọc/phân trang/ngày tạo/public và liên kết chi tiết. Chi tiết có Tổng quan/Dữ liệu/Hoạt động, tái sử dụng các thao tác quản trị hiện có. CSS giới hạn trong platform-console, responsive desktop/mobile; không thay UI tenant hoặc route đăng nhập.

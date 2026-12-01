@@ -1,5 +1,18 @@
 # SpaCare — Kế hoạch và hướng dẫn kiểm thử (SWT)
 
+## Origin Vercel Preview — 01/12/2026
+
+Worktree `outputs/spa-admin`, nhánh `feature/platform-spa-admin`, HEAD `829a024`; sạch trước sửa. Checkout ngoài `feature/invoice-replacement` có thay đổi sẵn có, được giữ nguyên. Nguyên nhân và cấu hình cần đối chiếu: [PREVIEW_ORIGIN.md](PREVIEW_ORIGIN.md).
+
+- `node --experimental-transform-types --test tests/request-origin.test.mjs tests/auth-db.test.mjs tests/platform-login-diagnostics.test.mjs`: PASS 6/6. Kiểm origin deployment/branch, nguồn ngoài, giả Host/forwarded host/Referer, thiếu/null, scheme/port, cấu hình lỗi và Production/local; gọi handler tenant/platform thật trước DB. Cấu hình APP_ORIGIN sai cú pháp nay từ chối 403 thay vì ném lỗi 500; test diagnostics cập nhật kỳ vọng tương ứng.
+- `npm.cmd test`: PASS 305/305 sau cập nhật kỳ vọng diagnostics nói trên. Log local `outputs/origin-unit-tests.log`.
+- `npm.cmd run typecheck`: PASS, gồm lần kiểm sau khi trả `next-env.d.ts` do build sinh về nội dung ban đầu.
+- `npm.cmd run build`: PASS, compile/TypeScript/static generation hoàn tất; còn cảnh báo convention middleware → proxy hiện có. Log local `outputs/origin-build.log`.
+- `npm.cmd run test:integration`: BLOCKED [DOCKER_CLI], không có Docker trong PATH; suite MongoDB chưa chạy. Không nạp URI môi trường vận hành.
+- `git diff --check`: PASS.
+
+Chỉ sửa và kiểm tra local; không stage/commit/push/merge/deploy, không sửa Vercel/Production secrets, mật khẩu hoặc dữ liệu. Chưa xác minh dashboard/runtime env hay đăng nhập end-to-end trên deployment.
+
 ## Chương trình giảm giá theo ngày — kiểm chứng 11/11/2026
 
 Nhánh feature/invoice-replacement, working tree sạch trước khi sửa. Bộ mới gồm tests/discount-programs.test.mjs (biên ngày Việt Nam, phần trăm, dữ liệu bắt buộc), discount-program-fixture.ts (model doubles: quyền, overlap, snapshot, nợ/report, hoa hồng, đọc phân trang) và discount-program-integration.ts (MongoDB thật: race tạo trùng, quyền STAFF/inactive, rollback lỗi audit, idempotency sau đổi cấu hình, thanh toán, lịch hoàn thành mới, gộp gói/quà/SESSION, snapshot chi tiết/PDF/báo cáo). Chương trình tắt/0%/100%, trước ngày đầu và hết ngày cuối được kiểm theo rule, không dùng dữ liệu production.

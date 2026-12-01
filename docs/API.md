@@ -1,5 +1,9 @@
 # API nội bộ
 
+## Origin trên Vercel Preview — 01/12/2026
+
+PROPOSED kỹ thuật: mọi endpoint dùng `checkOrigin`, gồm `POST /api/auth/login` và đăng nhập nền tảng, tiếp tục yêu cầu Origin tường minh trước xác thực/DB. Ngoài origin của `APP_ORIGIN`, chỉ khi `VERCEL=1` và `VERCEL_ENV=preview` mới chấp nhận chính xác HTTPS origin từ `VERCEL_URL` và `VERCEL_BRANCH_URL`. Đây là hostname do deployment cấu hình, không có scheme/port/path/credentials/wildcard. Production/local chỉ dùng `APP_ORIGIN` như trước. Không lấy allowlist từ Host, X-Forwarded-Host, Referer hoặc request URL. Origin thiếu/null/khác danh sách trả 403; cấu hình không hợp lệ không tạo origin được phép. Xem [hướng dẫn Preview](PREVIEW_ORIGIN.md).
+
 ## Quản trị/nhập Excel — 01/12/2026
 
 Tất cả route sau xác thực session PLATFORM_ADMIN và admin hoạt động; no-store. GET `/api/platform/overview` trả thống kê spa thật/hoạt động gần đây; GET `/api/platform/spas/[spaId]` trả metadata, counts tenant, OWNER đã lọc và lịch sử audit/lô nhập, không dữ liệu tài chính hay credentials. Danh sách spa hiện có bổ sung createdAt và page đã giới hạn theo tổng thực.

@@ -1,5 +1,9 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## Nguồn đăng nhập Preview — 01/12/2026
+
+PROPOSED kỹ thuật theo yêu cầu sửa 403: backend giữ kiểm tra nguồn trước xác thực/ghi dữ liệu; chỉ bổ sung HTTPS origin chính xác của deployment/nhánh từ biến hệ thống Vercel khi `VERCEL=1`, `VERCEL_ENV=preview`. Production vẫn chỉ tin `APP_ORIGIN`. Không wildcard Vercel, không tin header Host/Referer để cấp quyền nguồn, không thay mật khẩu/session/quyền tenant hoặc dữ liệu. Chi tiết tại [API](API.md) và [cấu hình Preview](PREVIEW_ORIGIN.md).
+
 ## BR-PLATFORM-IMPORT — 01/12/2026
 
 CONFIRMED: chỉ PLATFORM_ADMIN hoạt động; chọn và hiển thị rõ spa đích, xem trước rồi xác nhận, mọi đọc/ghi giới hạn đúng spa; không tin tenant ID client làm căn cứ quyền. Không nhập credentials/tài khoản nhân viên hoặc tài chính; mặc định không ghi đè. Audit thành công ghi actor/tenant/thời gian/loại/số lượng/mã lô, không chứa nội dung file.
