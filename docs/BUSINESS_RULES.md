@@ -1,5 +1,27 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PLATFORM-IMPORT — 01/12/2026
+
+CONFIRMED: chỉ PLATFORM_ADMIN hoạt động; chọn và hiển thị rõ spa đích, xem trước rồi xác nhận, mọi đọc/ghi giới hạn đúng spa; không tin tenant ID client làm căn cứ quyền. Không nhập credentials/tài khoản nhân viên hoặc tài chính; mặc định không ghi đè. Audit thành công ghi actor/tenant/thời gian/loại/số lượng/mã lô, không chứa nội dung file.
+
+PROPOSED kỹ thuật: create-only cho khách hàng/dịch vụ/sản phẩm; trùng SKIP mặc định hoặc ERROR chặn cả lô, không cập nhật/rollback. Preview 30 phút thuộc actor; commit xác nhận tên spa, đối chiếu lại digest trong transaction, retry lô thành công không ghi lặp. Khóa revision admin/Control, ghi tuần tự và audit nguyên tử; không đổi giá, quy tắc hoa hồng hoặc tồn kho vận hành. Chi tiết khóa trùng/giới hạn xem [PLATFORM_DATA_IMPORT.md](PLATFORM_DATA_IMPORT.md).
+
+## BR-INVOICE-LINE-PEOPLE — 30/11/2026
+
+CONFIRMED: mỗi dòng sản phẩm có người bán riêng, tên lấy từ nhân sự cùng spa đã được backend xác thực. Quỹ sản phẩm vẫn `floor(floor(netPaid × productGross / allGross)/20)` như trước. Chia quỹ theo tỷ trọng thực thu sản phẩm của từng người, phần lẻ ổn định; không làm tròn quỹ riêng từng người hoặc cộng lặp theo số sản phẩm. Dịch vụ giữ đủ danh sách KTV theo thứ tự chọn; hoa hồng cố định chỉ thuộc người đầu, người cùng thực hiện không phát sinh hoa hồng thứ hai. Người thao tác/thu tiền tiếp tục lưu riêng.
+
+PROPOSED kỹ thuật: dùng tỷ trọng gross đã gộp theo staffId, tương đương tỷ trọng thực thu chính xác trước làm tròn vì mọi dòng dùng chung hệ số netPaid/allGross. Phân bổ số nguyên bằng phần nguyên, chia VNĐ còn lại cho số dư lớn nhất, hòa thì staffId chuẩn hóa tăng dần. Tính target cộng dồn rồi ghi delta so ledger của từng người, nên chia đợt/retry không cộng trùng; có thể có bút toán cân lại 1 VNĐ do phần lẻ. Đổi người bán ở form Sửa hóa đơn dùng preview/phiên bản/idempotency và bút toán bù hiện có; khóa nguồn thuộc lương đã chốt giữ nguyên. Không migration hoặc hồi tố hóa đơn thiếu phiên bản hoa hồng sản phẩm.
+
+## BR-CUSTOMER-PHONE-OPTIONAL / BR-PAYROLL-AUTO-DRAFT — 30/11/2026
+
+CONFIRMED: thêm/sửa khách cho phép bỏ số điện thoại, kể cả chuỗi rỗng hoặc khoảng trắng. Giá trị trống không tham gia kiểm trùng; số có nhập giữ chuẩn hóa 0/+84 và 10–11 chữ số, kiểm trùng trong spa, loại chính khách khi sửa. Không đổi yêu cầu số điện thoại đăng nhập nhân viên hoặc đặt lịch công khai.
+
+CONFIRMED: lương nháp tự cập nhật hoa hồng đủ điều kiện khi nguồn bán hàng đổi; không thay lương đã duyệt/chi. PROPOSED kỹ thuật: sau mutation hoa hồng, trong cùng Control transaction, đọc lại bốn ledger theo nhân viên/spa/tháng/quyền sở hữu, thay tổng và danh sách ID của DRAFT rồi audit. Không cộng vào tổng cũ, không ghi qua GET, không bỏ kiểm expectedTotal và tập ledger lúc duyệt. Nghỉ/chính sách thay đổi vẫn giữ kiểm attendanceDigest hiện có. Nếu tổng phải trả âm, giữ guard không cho tổng âm, đánh dấu nháp cần đối soát; không tự đặt cách thu hồi khoản vượt lương.
+
+Sửa kỹ thuật immutable: tự tính DRAFT chỉ gán các tổng, số lượng, danh sách ID ledger, earnedBase/leaveDeduction/total và cờ needsRecalculation qua fillPayroll. Không gán lại snapshot document hoặc các trường `_id`, `spaId`, `createdAt`, `updatedAt`; save trong transaction để Mongoose quản lý updatedAt. Giữ nguyên strict/immutable/timestamps và trạng thái bảng lương.
+
+Đối chiếu 01/12/2026: thay tư vấn gói cũng thuộc mutation tự tính DRAFT. needsRecalculation=false là hợp lệ khi tổng tiền và tập ID ledger đã được tính lại trước commit; không yêu cầu true chỉ vì nguồn vừa thay đổi. Nếu tổng phải trả âm, giữ true để đối soát theo guard hiện có. Trường hợp người còn lại giữ cùng số tiền nhưng thay tập ID vẫn phải cập nhật snapshot. Không bỏ kiểm số tiền/ledger/attendance lúc duyệt; APPROVED/PAID giữ nguyên. Xem [INVOICE_REPLACEMENT.md](INVOICE_REPLACEMENT.md).
+
 ## BR-PLATFORM-SPA-001 — 30/11/2026
 
 CONFIRMED bổ sung: createSpa không đưa mật khẩu vào fingerprint nhanh. Retry phải kiểm cả metadata và mật khẩu bằng cơ chế chậm có salt hoặc HMAC có khóa riêng. Suspend giữ event nhưng không tạo reminder/event mới và không gửi dữ liệu từ event đang chờ; spa khác tiếp tục hoạt động. Sửa tên/email/phone OWNER không nhận active; bật/tắt riêng, phiên bản cũ trả 409. Thay quy tắc sửa thông tin/active chung ở mô tả MVP bên dưới.
@@ -102,7 +124,7 @@ PROPOSED kỹ thuật: GET days OPEN thêm bankIn/bankOut bên cạnh cashIn/cas
 
 CONFIRMED: OWNER chọn KTV mới cho dịch vụ lẻ độc lập đã thực hiện khi nguồn đủ đối soát, điền sẵn KTV hiện hành. Bắt lý do/xem trước/xác nhận; append hoa hồng âm/dương liên kết ledger gốc và audit trước/sau. Không sửa chữ ký/ngày thực hiện/tiền/ngày thu; giữ khóa gói thiếu liên kết và kỳ lương APPROVED/PAID. Quyền đính chính nguồn đã thực hiện là ngoại lệ rõ ràng đối với UI chỉ xem ở BR-INV-EDIT-SCOPE-001, không thay chính sách các phần khác.
 
-PROPOSED kỹ thuật: dùng các guard correctionOnly/technicianOnly hiện có và transaction applyInvoiceAdjustment; không dựng KTV từ ngày hóa đơn, tiền thu hoặc tên dịch vụ. Lương nháp đọc latestCommissionTotal từ ledger bù, đánh dấu needsRecalculation và phải cập nhật nháp trước duyệt; snapshot đã chốt không đổi. Form thiếu editContext không được âm thầm quay về chỉ ngày/tổng/khoản thu: phải tải nguồn đầy đủ hoặc báo lỗi, chưa cho lưu. Cùng form Sửa hóa đơn phục vụ cả nút sửa danh sách và nút đính chính chi tiết. Giữ luồng đính chính buổi gói đã đối soát đầy đủ đang có; không mở gói thiếu nguồn chỉ vì cần hiện KTV.
+PROPOSED kỹ thuật: dùng các guard correctionOnly/technicianOnly hiện có và transaction applyInvoiceAdjustment; không dựng KTV từ ngày hóa đơn, tiền thu hoặc tên dịch vụ. Theo BR-PAYROLL-AUTO-DRAFT mới hơn, lương DRAFT tự tổng hợp ledger bù/tập ID trong transaction, xóa needsRecalculation khi tính thành công; tổng âm vẫn cần đối soát. Snapshot đã chốt không đổi. Form thiếu editContext không được âm thầm quay về chỉ ngày/tổng/khoản thu: phải tải nguồn đầy đủ hoặc báo lỗi, chưa cho lưu. Cùng form Sửa hóa đơn phục vụ cả nút sửa danh sách và nút đính chính chi tiết. Giữ luồng đính chính buổi gói đã đối soát đầy đủ đang có; không mở gói thiếu nguồn chỉ vì cần hiện KTV.
 
 ## BR-INV-EDIT-SCOPE-001 — Giữ khách và loại nội dung khi sửa — 08/11/2026
 

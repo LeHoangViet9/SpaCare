@@ -1,5 +1,15 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Giao diện quản trị nâng cấp — 01/12/2026
+
+Sidebar SpaCare, tổng quan số liệu thật, danh sách spa tìm/lọc/phân trang/ngày tạo/public và liên kết chi tiết. Chi tiết có Tổng quan/Dữ liệu/Hoạt động, tái sử dụng các thao tác quản trị hiện có. CSS giới hạn trong platform-console, responsive desktop/mobile; không thay UI tenant hoặc route đăng nhập.
+
+Nhập Excel nằm trong Dữ liệu của spa đã chọn, luôn hiển thị tên đích. Ba bước file/sheet/ghép cột → xem trước có phân trang và chọn xử lý trùng → xác nhận chính xác tên spa/số lượng. Đổi cấu hình hủy preview; khóa gửi lặp, bỏ response inspect cũ. Không có nút rollback hoặc cập nhật giả; thông báo rõ chưa hỗ trợ nhân viên/tài khoản/tài chính/tồn kho. Mẫu trống không chứa dữ liệu demo. [Chi tiết thiết kế an toàn](PLATFORM_DATA_IMPORT.md).
+
+## Người tham gia từng dòng hóa đơn — 30/11/2026
+
+CONFIRMED: người bán chọn riêng bên trong từng dòng sản phẩm, lưu và hiện tên cạnh đúng sản phẩm ở chi tiết/in. Dịch vụ hiển thị đủ KTV theo thứ tự chọn; người đầu là chính và hưởng hoa hồng cố định. Form sửa giữ người bán/danh sách KTV đã lưu; có lựa chọn KTV cùng thực hiện riêng, không thay giá hoặc chia đôi tiền vì thêm người. PROPOSED kỹ thuật: snapshot tên trong dòng, mảng performerIds/performerNames cùng performerId tương thích; preview trước/sau và audit giữ thay đổi. Hóa đơn lịch sử chỉ có một KTV tiếp tục hiển thị đúng dữ liệu đã lưu, không tự suy người thứ hai.
+
 ## Quản trị nền tảng — 30/11/2026
 
 CONFIRMED theo yêu cầu review: form Sửa OWNER chỉ sửa thông tin, không có checkbox active; thẻ OWNER có nút Vô hiệu hóa/Kích hoạt riêng kèm xác nhận và expectedUpdatedAt. Form cũ báo 409, giữ nội dung để người dùng đối chiếu và yêu cầu tải lại. PROPOSED kỹ thuật: ảnh managed ở catalog, danh sách quản trị và picker đều render URL v2, không sửa dữ liệu ảnh khi đọc; DTO và upload đồng bộ cùng helper URL. Cổng UI fixture có thể tách bằng SPACARE_UI_PORT, chỉ loopback, không dùng server checkout khác.

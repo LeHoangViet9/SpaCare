@@ -1,5 +1,27 @@
 # API nội bộ
 
+## Quản trị/nhập Excel — 01/12/2026
+
+Tất cả route sau xác thực session PLATFORM_ADMIN và admin hoạt động; no-store. GET `/api/platform/overview` trả thống kê spa thật/hoạt động gần đây; GET `/api/platform/spas/[spaId]` trả metadata, counts tenant, OWNER đã lọc và lịch sử audit/lô nhập, không dữ liệu tài chính hay credentials. Danh sách spa hiện có bổ sung createdAt và page đã giới hạn theo tổng thực.
+
+GET `/api/platform/spas/[spaId]/imports?kind=CUSTOMERS|SERVICES|PRODUCTS` tải mẫu trống. POST cùng URL multipart với file `.xlsx`, mode inspect hoặc preview; preview thêm options JSON `{kind,sheet,mapping,policy}` (mapping field → chữ cột). Origin/session/target kiểm trước đọc upload; inspect trả metadata sheet/cột, preview trả batch ID/token, expiry, counts và dòng đã kiểm. Chỉ lưu staging, không tạo dữ liệu tenant.
+
+POST `/api/platform/imports/[batchId]/commit` chỉ nhận `{previewToken,confirmedSpaName}` strict; target từ lô server thuộc actor, không nhận spaId. Lỗi/trùng ERROR chặn cả lô, thay đổi so preview/hết hạn/tạm ngưng trả 409, thiếu index 503, vượt dung lượng 413. Thành công trả counts/mã lô; retry cùng lô không nhân đôi. Không có endpoint cập nhật/rollback. [Định dạng, validation và giới hạn](PLATFORM_DATA_IMPORT.md).
+
+## Người bán và KTV theo dòng — 30/11/2026
+
+productInvoice.items / serviceInvoice.additionalProducts / invoice.additionalProducts nhận productSellerId cho từng dòng; root productSellerId chỉ là tương thích client một người cũ. Form Thu ngân mới gửi từng dòng. Thiếu cả hai bị từ chối; không tự lấy actor làm người bán. Sửa hóa đơn nhận content.productItems[].productSellerId qua preview/applyInvoiceAdjustment hiện có, không nhận tên/tỷ lệ client. Backend giữ kiểm active/role/cashier/same spa; snapshot tên từ DB và bút toán bù từng người; không sửa ledger/lương đã chốt.
+
+serviceInvoice.items / invoice.additionalServices nhận performerIds[] có thứ tự, ID duy nhất, đồng thời giữ performerId là người đầu. invoice dịch vụ lẻ cũng nhận performerIds[] và staffId chính; gửi hai trường mâu thuẫn bị từ chối. Sửa hóa đơn nhận content.serviceItems[].performerIds, performerId chính; giữ guard nguồn/lương hiện có. GET chi tiết trả đủ IDs/names và performerName ghép tên để UI/PDF tương thích. Hoa hồng chỉ ghi cho KTV đầu; quỹ sản phẩm một lần, phân bổ theo quy tắc BR-INVOICE-LINE-PEOPLE. DRAFT tự tính lại trong cùng transaction; APPROVED/PAID không đổi.
+
+## Khách không có điện thoại và tự tính lương nháp — 30/11/2026
+
+`customer` / `updateCustomer` nhận phone tùy chọn; thiếu, `""` và toàn khoảng trắng được lưu như không có phone (khi sửa thì xóa giá trị phone). Có số giữ chuẩn hóa/validation và trả 409 nếu trùng khách khác cùng spa. Không đổi API đăng nhập hoặc đăng ký/đặt lịch công khai. Mutation tạo/bán/thu tiền/đảo/điều chỉnh hoa hồng tự tính lại Payroll DRAFT trong cùng transaction và ghi audit; API GET payroll không ghi. Duyệt tiếp tục kiểm expectedTotal, quyền và nguồn ledger; APPROVED/PAID giữ nguyên. Tổng lương âm vẫn cần chủ spa đối soát theo guard hiện hành.
+
+Auto-refresh chỉ sửa field tính toán của DRAFT; giữ `_id`/spaId/createdAt và để Mongoose quản lý updatedAt. Payload/HTTP/quyền không thay đổi; không cho client hoặc snapshot nội bộ ghi đè field hệ thống khi tính lại.
+
+Thay tư vấn `replacePackageAdvisor` cũng tự tính DRAFT trong transaction: thành công có snapshot ledger/tổng tiền mới và needsRecalculation=false; không cần gọi savePayroll trước approvePayroll. Nếu tổng âm vẫn giữ dấu cần đối soát. Tổng tiền cũ bị từ chối dù cờ đã false; duyệt tiếp tục kiểm tập ledger và attendanceDigest. Không thay payload hoặc khóa APPROVED/PAID.
+
 ## Quản trị nền tảng — 30/11/2026
 
 PROPOSED kỹ thuật theo BR-PLATFORM-SPA-001 CONFIRMED:

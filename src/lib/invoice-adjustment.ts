@@ -1,4 +1,5 @@
-import {productCommissionTarget,productSnapshots} from './product-commission-rules';
+import {productCommissionSourceId} from './product-commission';
+import {productCommissionShares} from './product-commission-rules';
 import mongoose, {type ClientSession} from 'mongoose';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
@@ -196,17 +197,21 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   for(const g of saleParts)if(g.target!==g.amount)commissionChanges.push({...g,category:'PACKAGE_SALE',delta:g.target-g.amount});
   let productTarget=invoice.productCommissionAccrued||0;
   if(invoice.productCommissionVersion===1){
-    ensure(invoice.productSellerId,'Thiếu người bán sản phẩm gốc.',409);
+    const original=productCommissionShares(before);
     const productPool=[...productGroups.values()].reduce((n,g)=>n+g.amount,0);
-    ensure(productPool===productTarget&&[...productGroups.values()].every(g=>String(g.staffId)===String(invoice.productSellerId)),'Ledger hoa hồng sản phẩm không khớp nguồn gốc; cần đối soát.',409);
+    ensure(productPool===productTarget && [...productGroups.values()].every(g=>g.amount===(original.shares.find(s=>s.staffId===String(g.staffId))?.target||0)), 'Ledger hoa hồng sản phẩm không khớp nguồn gốc; cần đối soát.',409);
     const candidate={...before,...(content?.patch||{}),total:newTotal,paid:balance!.paid,financialRevision:1};
-    const computed=productCommissionTarget(candidate);
+    const computed=productCommissionShares(candidate);
     productTarget=d.mode==='VOID'?0:computed.target;
-    const delta=productTarget-productPool;
-    if(delta)commissionChanges.push({staffId:invoice.productSellerId,staffName:invoice.productSellerName,
-      category:'PRODUCT_SALE',amount:productPool,target:productTarget,delta,
-      productItems:productSnapshots(candidate).length?computed.products:productSnapshots(before),productReceived:computed.received,
-      ids:[...productGroups.values()].flatMap(g=>g.ids)});
+    const staffIds=new Set([...productGroups.keys(),...computed.shares.map(s=>s.staffId)]);
+    for(const staffId of staffIds){
+      const group=productGroups.get(staffId),share=computed.shares.find(s=>s.staffId===staffId);
+      const target=d.mode==='VOID'?0:share?.target||0, amount=group?.amount||0, delta=target-amount;
+      if(delta)commissionChanges.push({staffId,staffName:share?.staffName||group?.staffName,
+        category:'PRODUCT_SALE',amount,target,delta,
+        productItems:share?.products||original.shares.find(s=>s.staffId===staffId)?.products||[],productReceived:share?.received||0,
+        ids:group?.ids||[]});
+    }
   }
   const now=new Date();
   // Compensations enter the first unclosed month; never alter APPROVED/PAID snapshots.
@@ -274,7 +279,7 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     const values={...scope,staffId:change.staffId,staffName:change.staffName,serviceId:change.serviceId||invoice.serviceId,serviceName:change.serviceName||invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,amount:change.delta,earnedAt,sourceType:'INVOICE_ADJUSTMENT',sourceId:adjustmentId};
     const lineId=new mongoose.Types.ObjectId();
     const row=change.category==='PRODUCT_SALE'
-      ? (await SaleCommission.create([{...scope,staffId:change.staffId,staffName:change.staffName,customerId:invoice.customerId,invoiceId:invoice._id,category:'PRODUCT_SALE',productItems:change.productItems,productReceived:change.productReceived,rate:5,amount:change.delta,earnedAt,sourceType:'PRODUCT_INVOICE_ADJUSTMENT',sourceId:adjustmentId,adjustmentId,originalLedgerIds:change.ids}],{session}))[0]
+      ? (await SaleCommission.create([{...scope,staffId:change.staffId,staffName:change.staffName,customerId:invoice.customerId,invoiceId:invoice._id,category:'PRODUCT_SALE',productItems:change.productItems,productReceived:change.productReceived,rate:5,amount:change.delta,earnedAt,sourceType:'PRODUCT_INVOICE_ADJUSTMENT',sourceId:productCommissionSourceId('PRODUCT_INVOICE_ADJUSTMENT',String(adjustmentId),String(change.staffId)),adjustmentId,originalLedgerIds:change.ids}],{session}))[0]
       : change.category==='PACKAGE_SALE'
       ? (await SharedSaleCommission.create([{...values,shareCount:saleParts.length}],{session}))[0]
       : (await InvoiceLineCommission.create([{...values,lineId,sourceId:lineId,adjustmentId,originalLedgerIds:change.ids}],{session}))[0];

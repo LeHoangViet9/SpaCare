@@ -806,8 +806,79 @@ Cập nhật theo phản hồi kéo ngang quá dài: lịch hẹn gộp thành 6
 | TC-WIDTH-03 | Mở Chi tiết, xem gói/lý do/ghi chú, bấm mã hóa đơn/lịch | Thông tin không bị mất và liên kết vẫn hoạt động | Not Run |
 | TC-WIDTH-04 | Thử tên khách/dịch vụ/email dài và chuyển về 390px | Không kéo giãn toàn trang; mobile vẫn đọc được thẻ và thao tác | Not Run |
 
+# Đối chiếu hai ca thay tư vấn với DRAFT tự tính — 01/12/2026
+
+Kết luận: hai assertion needsRecalculation=true và yêu cầu Cập nhật nháp đã lỗi thời theo BR-PAYROLL-AUTO-DRAFT CONFIRMED. Helper replacePackageAdvisor đánh dấu trong transaction; operate nằm trong commissionMutationActions nên tính lại DRAFT trước commit, ghi recalculateDraftPayroll và xóa cờ nếu tổng không âm. Không cần sửa code ứng dụng/schema hoặc nới guard duyệt. Tài liệu INVOICE_REPLACEMENT, BUSINESS_RULES, DATA_MODEL và API đã đối chiếu lại; true vẫn giữ ý nghĩa cần đối soát khi tổng âm, APPROVED/PAID giữ nguyên.
+
+- Ca advisor replacement (assertion cũ dòng 63): tạo nháp thật qua savePayroll trước thay, kiểm tổng/ID ledger ban đầu. Sau thay, hoa hồng người cũ = 0, tổng lương = 1.000.000, hai ledger gốc/đảo nằm đúng sharedSaleCommissionIds, ba tập ID còn lại rỗng, cờ false và trạng thái DRAFT. createdAt không đổi, updatedAt tăng, audit trước/sau đúng. Retry không ghi lại snapshot; số tiền duyệt cũ bị từ chối vì lệch tiền. Inject lỗi audit recalculateDraftPayroll sau save để kiểm rollback Payroll cùng chứng từ/ledger/Control. APPROVED/PAID tham chiếu nguồn giữ nguyên khi từ chối thay.
+- Ca P2 (assertion cũ dòng 206): trước thay, nháp tháng hiện tại của người cũ/người còn lại/người mới có hoa hồng 43.750 / 43.750 / 0; sau thay là 0 / 43.750 / 43.750, tổng quỹ vẫn 87.500. Kiểm tổng lương từng người = 1.000.000 + hoa hồng, đủ tập ID/số ledger mới, kể cả người giữ nguyên số tiền nhưng thêm ledger đảo/cấp lại. createdAt giữ nguyên, updatedAt tăng, trạng thái DRAFT/cờ false. Nháp tháng trước không đổi; snapshot APPROVED và fixture PAID tháng trước giữ nguyên qua lần thay legacy tiếp theo. Duyệt nháp hiện tại trực tiếp sau thay thành công, không gọi savePayroll thủ công; tổng/tập ID khi duyệt vẫn đúng.
+
+Kết quả chạy lại:
+
+- `node --import tsx --test --test-timeout=600000 outputs/run-replacement-payroll-integration.ts`: PASS 3/3, 0 FAIL (hai ca tập trung và test cha).
+- `node --import tsx --test --test-timeout=600000 outputs/run-full-integration-local.ts`: PASS 83/83, 0 FAIL/skipped/cancelled; cả hai ca và test cha đều PASS. Log `outputs/replacement-payroll-full-integration.log`. Kết quả này thay kết quả 80 PASS / 3 FAIL của lượt fixture điện thoại bên dưới.
+- `npm.cmd run test:integration`: vẫn BLOCKED [DOCKER_CLI]; không ghi nhận lệnh npm hoặc luồng Docker đã đạt.
+- `npm.cmd test`: PASS 301/301; `npm.cmd run typecheck`: PASS; `git diff --check`: PASS. Chỉ đổi kiểm thử/tài liệu, không chạy build lại.
+
+Hai runner trực tiếp dùng INTEGRATION_ENV, kiểm host loopback:27019/database spacare_test/rs0 PRIMARY/schema trước ghi; cleanup chỉ các spa fixture do lượt chạy tạo. Không reset/drop database/index, không sửa bản ghi cũ hoặc Production. Log tập trung/unit/lệnh npm lần lượt ở `outputs/replacement-payroll-focused.log`, `replacement-payroll-unit.log`, `replacement-payroll-harness-command.log`. Giữ nhánh feature/platform-spa-admin, thay đổi khác và index Git; không stage/commit/push/merge/deploy.
+
+# Sửa fixture trùng số đăng nhập nhân viên — 01/12/2026
+
+Fixture Phone staff ở integration.test.ts cần số điện thoại: nó kiểm tạo tài khoản không email, chuẩn hóa +84 và từ chối trùng; quy tắc phone tùy chọn chỉ áp dụng khách hàng, không áp dụng tài khoản nhân viên. Hai số cố định cũ của tạo/cập nhật nhân viên đã tồn tại trong spacare_test (xác nhận chỉ đọc sau guard host/database/rs0 PRIMARY). Không xóa/sửa các tài khoản cũ. `tests/staff-phone-integration.ts` sinh số 10 chữ số bằng crypto.randomInt, kiểm User.exists trên toàn bộ tài khoản trước sử dụng; ca duplicate dùng chính số vừa tạo dưới dạng +84 và vẫn phải nhận 409. Fixture cập nhật nhân viên/tạo thu ngân cũng dùng cùng helper tránh tái diễn. Không đổi code hoặc validation ứng dụng.
+
+Kết quả:
+
+- `node --import tsx --test outputs/run-staff-phone-integration.ts`: PASS 3/3, 0 FAIL; chạy hai lượt trong cùng spa, giữ tài khoản lượt trước để kiểm không tái dùng số. Cleanup chỉ spa fixture vừa tạo.
+- `node --import tsx --test --test-timeout=600000 outputs/run-full-integration-local.ts`: 83 test, 80 PASS / 3 FAIL, 0 skipped/cancelled. Ca `staff phone login accepts a unique fixture identity and rejects normalized duplicates` PASS. Hai ca thật còn lỗi tại `tests/invoice-replacement-integration.ts:63` và `:206`: kỳ vọng needsRecalculation=true nhưng nhận false; mục FAIL thứ ba là test cha do hai ca con thất bại. Chưa thay các kỳ vọng payroll ngoài phạm vi fixture điện thoại. Guard và cleanup dùng chính harness hiện có; không reset/drop database/index hoặc xóa dữ liệu có sẵn.
+- `npm.cmd run test:integration`: BLOCKED [DOCKER_CLI], không tìm thấy Docker; không ghi nhận toàn bộ integration đạt.
+- `npm.cmd test`: PASS 301/301; `npm.cmd run typecheck`: PASS; `git diff --check`: PASS. Chỉ sửa kiểm thử/tài liệu nên không chạy build lại.
+
+Log local: `outputs/staff-phone-integration.log`, `outputs/staff-phone-full-integration.log`, `outputs/staff-phone-harness-command.log`, `outputs/staff-phone-unit.log`. Chỉ sửa thêm `tests/integration.test.ts`, `tests/staff-phone-integration.ts`, mục tài liệu này và các runner local trong outputs; giữ nguyên thay đổi khác. Giữ nhánh feature/platform-spa-admin; không stage/commit/push/merge/deploy hoặc sửa Production.
+
+# Nâng cấp quản trị và nhập Excel — 30/11/2026
+
+Luồng và giới hạn: [PLATFORM_DATA_IMPORT.md](PLATFORM_DATA_IMPORT.md). Unit `platform-import.test.mjs` kiểm OOXML Unicode/shared strings/multi-sheet và mẫu tải về; từ chối macro/công thức/external relationship/DTD/path traversal/CRC hỏng/quá dung lượng/số dòng; validation, ghép cột, chống trùng và API qua model doubles. API fixture kiểm quyền/origin/lô thuộc actor/tenant, xác nhận tên, rollback audit, retry, stale preview, thông báo/log không lộ dữ liệu Excel hoặc lỗi driver thô. Integration MongoDB thêm vào harness hiện có, dùng file XLSX thật với cả ba loại dữ liệu, hai spa, rollback toàn bộ khi audit lỗi và hai commit đồng thời chỉ nhập một lần.
+
+Kết quả local trong worktree `outputs/spa-admin`, nhánh `feature/platform-spa-admin`:
+
+- `npm.cmd test`: PASS 301/301; `npm.cmd run typecheck`: PASS; `npm.cmd run build`: PASS (cảnh báo middleware → proxy hiện có); `git diff --check`: PASS.
+- UI Chrome local/fixture bộ nhớ, `npm.cmd run test:ui -- --grep 'platform dashboard|platform Excel import|platform administration|stale owner|platform provisioning' --workers=2`: PASS 10/10 desktop/mobile. Dùng SPACARE_UI_PORT=3220 và SPACARE_UI_EXTERNAL_SERVER=1. Lượt đầu 8/10 do accessible name của chọn sheet gồm cả trợ giúp; đã thêm aria-label và chạy lại đạt. Đã xem ảnh empty state và preview desktop/mobile, không tràn ngang toàn trang. Trình duyệt tích hợp không kết nối được; kết quả UI dựa trên Playwright/ảnh fixture, chưa đăng nhập môi trường vận hành.
+- `node --import tsx --test outputs/run-platform-import-integration.ts`: PASS 1/1 scenario trên MongoDB loopback:27019, database `spacare_test`, kiểm guard host/database/rs0 PRIMARY/schema trước ghi. Chỉ chuẩn bị collection/index lô nhập mới trong database test; cleanup đúng các fixture vừa tạo, không reset/drop dữ liệu có sẵn. Runner ở outputs là artifact local, ca kiểm thử chính lưu trong `tests/platform-import-integration.ts` và được nối vào `tests/integration.test.ts`.
+- `npm.cmd run test:integration`: BLOCKED [DOCKER_CLI], không tìm thấy Docker trong PATH; không ghi nhận toàn bộ suite integration đạt. Không chạy lại whole-suite trực tiếp đã có lỗi fixture phone ở lượt trước; kết quả hiện tại chỉ xác nhận scenario nhập mới.
+
+Log kiểm tra trong `outputs/platform-unit.log`, `platform-build.log`, `platform-ui.log`, `platform-integration-command.log`, `platform-import-integration.log`. Không dùng env file hoặc dữ liệu Production, không stage/commit/push/merge/deploy. Giữ các thay đổi sẵn có. Cần chuẩn bị index mới qua runbook trước khi dùng nhập ở một môi trường khác; task này không thực hiện thay đổi đó.
+
 # Chẩn đoán đăng nhập nền tảng — 30/11/2026
 
 `tests/platform-login-diagnostics.test.mjs` chạy fixture qua model doubles, không kết nối DB hoặc đọc env file. Giả lập lỗi ở cả sáu giai đoạn, cả kiểm lại admin và ghi session trong transaction; đối chiếu mã HTTP 200/400/401/403/409/429/500/503, cookie/cache và việc chuyển tiếp đúng lỗi gốc. Kiểm log chỉ có tên stage/mã cố định, không chứa email, password, passwordHash, URI, cookie/token, message, stack hoặc cause; kiểm fallback khi đọc thuộc tính lỗi thất bại và khi log sink ném lỗi. Không thay thế integration MongoDB hoặc xác nhận nguyên nhân lỗi môi trường thực tế.
 
 Kết quả tại worktree `outputs/spa-admin`, nhánh `feature/platform-spa-admin`: kiểm thử liên quan 7/7 PASS; `npm test` 294/294 PASS; `npm run typecheck` PASS; `npm run build` PASS (cảnh báo middleware → proxy hiện có). `npm run test:integration` BLOCKED [DOCKER_CLI], chưa chạy kiểm thử MongoDB. Không thay dữ liệu/biến môi trường Production, không stage/commit/push/merge/deploy.
+
+## Điện thoại khách và lương nháp tự cập nhật — 30/11/2026
+
+Phần đã triển khai ở lượt đầu: phone tùy chọn qua UI/backend/model và tự cập nhật DRAFT trong transaction bán hàng/thu tiền/đảo/điều chỉnh. `customer-phone.test.mjs` kiểm thiếu/rỗng/khoảng trắng, chuẩn hóa và định dạng; `product-commission-fixture.ts` kiểm tạo/sửa/xóa phone, trùng số, tạo hóa đơn cho khách thiếu phone, tự tính nháp sau thanh toán/retry/đảo và bất biến PAID. Fixture nhiều lượt dùng bổ sung model Payroll rỗng để mọi truy vấn vẫn ở bộ nhớ. Integration thêm ca phone, chưa được thực thi do thiếu Docker. Hai quy tắc hoa hồng còn thiếu khi đó đã được người dùng xác nhận; xem kiểm chứng bổ sung bên dưới.
+
+Kết quả local: `npm test` PASS 295/295; `npm run typecheck` PASS; `npm run build` PASS (cảnh báo middleware → proxy). UI `npm run test:ui -- --grep 'customer form accepts' --workers=2` PASS 2/2 desktop/mobile, dùng Chrome local và fixture bộ nhớ trên 127.0.0.1:3220 (`SPACARE_UI_EXTERNAL_SERVER=1`). Lượt UI đầu timeout do selector tên trường bắt buộc; đã đổi sang accessible textbox name và chạy lại đạt. `npm run test:integration` BLOCKED [DOCKER_CLI]. Không đọc/ghi database thật; không push/merge/deploy.
+
+## Người bán từng dòng và hai KTV — xác nhận tiếp theo 30/11/2026
+
+Đã triển khai theo xác nhận: quỹ sản phẩm làm tròn tổng một lần, chia theo tỷ trọng thực thu chính xác, phần dư lớn nhất/hòa staffId tăng dần; KTV theo thứ tự chọn, chỉ người đầu hưởng hoa hồng cố định. Snapshot người bán/KTV đi qua form/validation/model/read/chi tiết/PDF và form sửa. Giữ tương thích nguồn cũ, không khôi phục KTV chưa từng được lưu.
+
+`per-line-people.test.mjs` kiểm quỹ lẻ 1 VNĐ không bị mất, thứ tự dòng không ảnh hưởng, gộp nhiều sản phẩm/người và bảo toàn tổng qua 301 mức thực thu; kiểm thứ tự KTV và duplicate/conflicting primary. Model doubles trong product-commission fixture kiểm nhiều người bán, thu nhiều đợt/retry, rollback khi ghi seller thứ hai lỗi, sửa người bán qua preview/apply và bù đúng từng người, VOID/đảo, tự cập nhật DRAFT và bất biến APPROVED/PAID; dịch vụ lưu hai người nhưng chỉ một ledger, sửa người cùng thực hiện không nhân đôi hoa hồng. Invoice-read fixture kiểm tên hai KTV và từng người bán trong projection in. Integration bổ sung ca lưu/read lại/mỗi người một quỹ con và DRAFT, chưa chạy vì thiếu Docker.
+
+Kết quả: `npm test` PASS 297/297; `npm run typecheck` PASS; `npm run build` PASS, còn cảnh báo middleware → proxy hiện có. UI Chrome local/fixture bộ nhớ: `npm run test:ui -- --grep 'per-line people:|product seller:|repeated services:|customer form accepts|product detail|invoice detail|technician requirement' --workers=2` PASS 56/56; chạy thêm `--grep 'per-line people: edit form' --workers=2` PASS 2/2. Fixture form sửa ban đầu thiếu references và có kiểu state quá hẹp; đã sửa fixture, typecheck/build và UI chạy lại đạt. `node --import tsx scripts/test-invoice-discount-pdf.ts` PASS: PDF 80mm 2 trang, đã xem cả hai PNG, đủ tên/tiếng Việt, không cắt/chồng chữ. `npm run test:integration` BLOCKED [DOCKER_CLI]. Không stage/commit/push/merge/deploy hoặc thay dữ liệu/biến môi trường Production.
+
+## Sửa Payroll createdAt immutable — 30/11/2026
+
+Nguyên nhân: auto-refresh trải `draft.toObject()` rồi Object.assign vào document đang tồn tại, khiến Mongoose setter nhận lại cả createdAt/_id. Bản sửa gọi fillPayroll trực tiếp chỉ cho các field tính toán, không gán snapshot hệ thống; save vẫn cùng transaction và timestamps/strict/immutable giữ nguyên.
+
+Model double Payroll nay dùng `Payroll.hydrate` và validate thật trước save; kiểm _id/spaId/createdAt không modified, createdAt giữ nguyên qua thu/đảo và updatedAt tăng. Product integration kiểm _id/spaId/createdAt sau cập nhật, và inject lỗi audit sau khi lưu DRAFT rồi đối chiếu rollback toàn bộ Invoice/Payment/CashEntry/SaleCommission/Payroll/Audit/Idempotency. Invoice-content integration đổi kỳ vọng needsRecalculation cũ sang false theo DRAFT tự cập nhật, kiểm createdAt của cả hai nháp và ID/tiền hoa hồng mới.
+
+Kết quả thực tế:
+
+- `npm.cmd test`: PASS 297/297; `npm.cmd run typecheck`: PASS; `npm.cmd run build`: PASS (cảnh báo middleware → proxy hiện có); `git diff --check`: PASS. Kiểm thử sản phẩm liên quan chạy lại PASS 4/4.
+- `npm.cmd run test:integration`: BLOCKED [DOCKER_CLI], shell không có docker trong PATH. Không ghi nhận lệnh npm này đạt.
+- MongoDB test đang có trên loopback:27019; chạy trực tiếp harness với INTEGRATION_ENV và các guard host/database/rs0 PRIMARY/schema. Nhóm hồi quy riêng `node --import tsx --test outputs/run-payroll-immutable-integration.ts`: PASS 9/9, gồm invoice-content, product/payroll timestamps/rollback và financial corrections/locked payroll. Runner chỉ cleanup fixture spa IDs nó vừa tạo, không reset/drop database/index hoặc dữ liệu khác.
+- Chạy lại toàn bộ file `tests/integration.test.ts` trực tiếp dưới cùng INTEGRATION_ENV: FAIL, 50 PASS / 1 FAIL. Không còn lỗi createdAt immutable. Lỗi còn lại là 409 “Số điện thoại đã tồn tại.” khi tạo fixture `Phone staff` tại `tests/integration.test.ts:1298`; parent dừng tại đó nên các ca phía sau chưa được thực thi. Không xóa bản ghi có sẵn hoặc đổi validation để vượt lỗi. Log: `outputs/payroll-immutable-integration.log`. Lượt trước còn assertion nháp lỗi thời tại invoice-content:102, đã chỉnh theo quy tắc hiện hành và chạy lại đạt; một lần thử đầu bị giới hạn 60 giây, lượt cuối dùng thời hạn runner 10 phút và kết thúc bằng lỗi 409 trên.
+
+Giữ nguyên các thay đổi sẵn có; không stage/commit/push/merge/deploy và không thay dữ liệu/biến môi trường Production.

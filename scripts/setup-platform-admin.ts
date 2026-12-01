@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { PlatformAdmin, PlatformSession, PlatformAudit, PlatformRequest, Spa, User, Control } from '../src/lib/models';
+import { PlatformAdmin, PlatformSession, PlatformAudit, PlatformRequest, PlatformImportBatch, Spa, User, Control } from '../src/lib/models';
 import { platformEmail } from '../src/lib/platform-rules';
 import { platformSetupTarget } from '../src/lib/platform-setup-target';
 import { hashPassword } from '../src/lib/password';
@@ -26,7 +26,7 @@ async function main() {
   if (mode === 'indexes') {
     const duplicates = await Spa.aggregate([{ $match: { slug: { $type: 'string' } } }, { $group: { _id: '$slug', count: { $sum: 1 } } }, { $match: { count: { $gt: 1 } } }, { $limit: 1 }]);
     ensure(!duplicates.length, 'Có slug trùng; dừng trước khi tạo index. Không tự sửa dữ liệu.');
-    for (const model of [Spa, User, Control, PlatformAdmin, PlatformSession, PlatformAudit, PlatformRequest]) { await model.createCollection(); await model.createIndexes(); }
+    for (const model of [Spa, User, Control, PlatformAdmin, PlatformSession, PlatformAudit, PlatformRequest, PlatformImportBatch]) { await model.createCollection(); await model.createIndexes(); }
     console.log('Đã tạo index bổ sung; không xóa index hoặc dữ liệu.');
   } else {
     const indexes = await PlatformAdmin.collection.listIndexes().toArray();

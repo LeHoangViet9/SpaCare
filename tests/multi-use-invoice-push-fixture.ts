@@ -8,7 +8,7 @@ import {
   DiscountProgram, SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product,
   StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission,
   ServiceGroup, User, Control, Customer, Invoice, CashEntry, CashCard, CashCardUse,
-  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service
+  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service, Payroll
 } from '../src/lib/models';
 import { spaDay } from '../src/lib/rules';
 import { allowedPushEndpoint, urlBase64ToUint8Array } from '../src/lib/push-validation';
@@ -71,7 +71,7 @@ for (const model of [
   DiscountProgram, SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product,
   StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission,
   ServiceGroup, User, Control, Customer, Invoice, CashEntry, CashCard, CashCardUse,
-  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service
+  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service, Payroll
 ]) {
   const name = model.modelName;
   state[name] = [];

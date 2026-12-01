@@ -34,3 +34,35 @@ export function productCommissionTarget(invoice: Invoice) {
   const packageReceived=gross ? Number(BigInt(invoice.paid-refunded)*BigInt(packageTotal)/BigInt(gross)) : 0;
   return {target:Math.floor(received / 20),received,products,packageReceived};
 }
+
+// Hamilton allocation of the existing invoice pool. Exact fractions represent
+// each seller's received product value; ties use the normalized staff ID.
+function weightedShares(pool: number, weights: {staffId:string;gross:number}[]) {
+  const total = weights.reduce((sum, row) => sum + BigInt(row.gross), 0n);
+  if (!total) return weights.map(row => ({...row, amount:0}));
+  const rows = weights.map(row => ({...row, amount:Number(BigInt(pool)*BigInt(row.gross)/total),
+    remainder:BigInt(pool)*BigInt(row.gross)%total}));
+  const ranked = [...rows].sort((a,b) => a.remainder === b.remainder ? a.staffId.localeCompare(b.staffId) : a.remainder > b.remainder ? -1 : 1);
+  const remaining = pool - rows.reduce((sum,row) => sum + row.amount, 0);
+  for (let i=0;i<remaining;i++) ranked[i].amount++;
+  return rows;
+}
+
+export function productCommissionShares(invoice: Invoice) {
+  const computed = productCommissionTarget(invoice);
+  const lines = invoice.productItems?.length ? invoice.productItems : computed.products;
+  const groups = new Map<string,{staffId:string;staffName:string;gross:number;products:any[]}>();
+  for (const line of lines) {
+    const staffId = String(line.productSellerId || invoice.productSellerId || '').toLowerCase();
+    if (!/^[a-f\d]{24}$/.test(staffId)) throw new Error('Thiếu người bán sản phẩm gốc.');
+    const group = groups.get(staffId) || {staffId,staffName:line.productSellerName || invoice.productSellerName,gross:0,products:[] as any[]};
+    group.gross += line.total;
+    group.products.push({productId:line.productId,name:line.name,unit:line.unit,quantity:line.quantity,unitPrice:line.unitPrice,total:line.total});
+    groups.set(staffId,group);
+  }
+  const weights = [...groups.values()].sort((a,b)=>a.staffId.localeCompare(b.staffId));
+  const received = weightedShares(computed.received, weights);
+  const shares = weightedShares(computed.target, weights).map(row => ({...groups.get(row.staffId)!,
+    target:row.amount,received:received.find(value=>value.staffId===row.staffId)!.amount}));
+  return {...computed, shares};
+}

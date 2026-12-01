@@ -18,3 +18,8 @@ test-results.txt
 
 # Local real-data import files
 imports/
+# Platform import API source is not an uploaded data directory.
+!src/app/api/platform/imports/
+!src/app/api/platform/imports/**
+!src/app/api/platform/spas/*/imports/
+!src/app/api/platform/spas/*/imports/**

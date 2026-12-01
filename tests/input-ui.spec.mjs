@@ -1,4 +1,104 @@
 import {test,expect} from '@playwright/test';
+import {tsImport} from 'tsx/esm/api';
+const {xlsxTemplate:platformTemplate}=await tsImport('../src/lib/platform-xlsx.ts',import.meta.url);
+
+test('platform dashboard shows real empty counts and preserves existing create flow',async({page},testInfo)=>{
+ await page.goto('/platform?platformEmpty=1');
+ await expect(page.getByRole('heading',{name:'Không gian quản trị spa',exact:true})).toBeVisible();
+ await expect(page.locator('.platform-stats article strong').first()).toHaveText('0');
+ await expect(page.getByText('Không có spa phù hợp.',{exact:true})).toBeVisible();
+ await expect(page.getByText('Chưa có hoạt động quản trị được ghi nhận.',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Tạo spa',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Tạo spa và OWNER',exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.screenshot({path:testInfo.outputPath('platform-empty.png'),fullPage:true});
+});
+
+test('platform Excel import is bound to chosen spa and requires preview plus exact final confirmation',async({page},testInfo)=>{
+ await page.goto('/platform/spas/'+'1'.repeat(24));
+ await expect(page.getByRole('heading',{name:'Synthetic Spa Alpha',level:1})).toBeVisible();
+ await page.getByRole('tab',{name:'Dữ liệu',exact:true}).click();
+ await expect(page.locator('.platform-target')).toContainText('Synthetic Spa Alpha');
+ await expect(page.getByRole('link',{name:/Tải mẫu Excel/})).toHaveAttribute('href',`/api/platform/spas/${'1'.repeat(24)}/imports?kind=CUSTOMERS`);
+ await page.locator('input[type=file]').setInputFiles({name:'spa-data.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:platformTemplate(['Họ và tên','Số điện thoại'],[['Khách thật','0900000011']])});
+ const sheets=page.getByRole('combobox',{name:'Sheet dữ liệu',exact:true});await expect(sheets).toBeVisible();
+ await expect(sheets.locator('option')).toHaveCount(2);
+ await expect(page.getByRole('combobox',{name:'Ghép Họ và tên',exact:true})).toHaveValue('A');
+ expect(await page.evaluate(()=>window.__platformImportRequests.some(row=>row.mode==='commit'))).toBe(false);
+ await page.getByRole('button',{name:'Kiểm tra & xem trước',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Bản xem trước dữ liệu'})).toContainText('1 bản ghi mới');
+ await expect(page.getByRole('region',{name:'Bản xem trước dữ liệu'})).toContainText('1 trùng / bỏ qua');
+ const confirm=page.getByRole('button',{name:'Xác nhận nhập 1 bản ghi',exact:true});await expect(confirm).toBeDisabled();
+ await page.getByLabel('Nhập đúng tên spa để xác nhận').fill('Spa khác');await expect(confirm).toBeDisabled();
+ await page.getByLabel('Nhập đúng tên spa để xác nhận').fill('Synthetic Spa Alpha');await expect(confirm).toBeEnabled();
+ await page.screenshot({path:testInfo.outputPath('platform-import-preview.png'),fullPage:true});
+ await confirm.click();
+ await expect(page.getByRole('status')).toContainText('Đã nhập 1 bản ghi vào Synthetic Spa Alpha');
+ await expect(page.locator('.platform-batch-history')).toContainText('Thêm 1, bỏ qua 1');
+ const requests=await page.evaluate(()=>window.__platformImportRequests);expect(requests.filter(row=>row.mode==='commit')).toHaveLength(1);
+ expect(requests.find(row=>row.mode==='preview').url).toBe(`/api/platform/spas/${'1'.repeat(24)}/imports`);
+ expect(requests.find(row=>row.mode==='commit').body.targetSpaId).toBeUndefined();
+ await page.getByRole('tab',{name:'Hoạt động',exact:true}).click();
+ await expect(page.getByText('Chưa có hoạt động quản trị được ghi nhận.',{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('customer form accepts an empty phone without requiring an identity', async ({page}) => {
+ await page.goto('/workspace/customers');
+ await page.getByRole('button',{name:'＋ Thêm khách hàng',exact:true}).click();
+ const phone=page.getByLabel('Số điện thoại (không bắt buộc)',{exact:true});
+ await expect(phone).toBeVisible();
+ expect(await phone.evaluate(input=>input.required)).toBe(false);
+ await page.getByRole('textbox',{name:'Họ và tên',exact:true}).fill('Khách không có điện thoại');
+ await phone.fill('   ');
+ expect(await phone.evaluate(input=>input.form.checkValidity())).toBe(true);
+ await page.getByRole('button',{name:'Lưu thông tin',exact:true}).click();
+ await expect(phone).toHaveCount(0);
+});
+
+test('per-line people: distinct product sellers and both ordered performers survive the cashier payload',async({page})=>{
+ await page.goto('/repeated-services?multiPeople=1');
+ await page.getByRole('button',{name:/Nhóm QA.*1 dịch vụ/}).click();
+ await page.getByRole('button',{name:/^Massage nhóm/}).click();
+ const service=page.locator('.cashier-service-line').first();
+ await service.getByRole('button',{name:/Chọn kĩ thuật viên/}).click();
+ await service.getByRole('checkbox',{name:'Kỹ thuật viên Bình'}).check();
+ await service.getByRole('checkbox',{name:'Kỹ thuật viên An'}).check();
+ await page.getByRole('button',{name:'Sản phẩm',exact:true}).click();
+ await page.getByRole('button',{name:/^Dầu gội QA/}).click();
+ await page.getByRole('button',{name:/^Kem dưỡng QA/}).click();
+ const sellers=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
+ await expect(sellers).toHaveCount(2);
+ await sellers.nth(0).selectOption('1'.repeat(24));await sellers.nth(1).selectOption('2'.repeat(24));
+ await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
+ const saved=JSON.parse(await page.locator('#saved-cashier').textContent());
+ expect(saved.values.additionalProducts.map(row=>row.productSellerId)).toEqual(['1'.repeat(24),'2'.repeat(24)]);
+ expect(saved.values.items[0].performerIds).toEqual(['2'.repeat(24),'1'.repeat(24)]);
+ expect(saved.values.items[0].performerId).toBe('2'.repeat(24));
+});
+
+test('per-line people: invoice details show both performers and the seller beside each product',async({page})=>{
+ await page.goto('/invoice-detail?multiPeople=1');
+ await expect(page.locator('.invoice-service-lines').first()).toContainText('Kỹ thuật viên: Thư, Quỳnh');
+ const lines=page.locator('.invoice-product-lines p');
+ await expect(lines.nth(0)).toContainText('Dầu gội QA');await expect(lines.nth(0)).toContainText('Người bán: Kỹ thuật viên An');
+ await expect(lines.nth(1)).toContainText('Kem dưỡng QA');await expect(lines.nth(1)).toContainText('Người bán: Kỹ thuật viên Bình');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('per-line people: edit form retains each seller and both performers and updates the intended line',async({page})=>{
+ await page.goto('/line-edit');
+ const service=page.getByRole('group',{name:'Dịch vụ 1',exact:true});
+ await expect(service.getByRole('combobox',{name:'Kỹ thuật viên',exact:true})).toHaveValue('1'.repeat(24));
+ await expect(service.getByRole('combobox',{name:'Kỹ thuật viên cùng thực hiện',exact:true})).toHaveValue('2'.repeat(24));
+ const products=page.getByRole('combobox',{name:'Người bán sản phẩm',exact:true});
+ await expect(products.nth(0)).toHaveValue('1'.repeat(24));await expect(products.nth(1)).toHaveValue('2'.repeat(24));
+ await products.nth(0).selectOption('2'.repeat(24));
+ await service.getByRole('combobox',{name:'Kỹ thuật viên cùng thực hiện',exact:true}).selectOption('');
+ const saved=JSON.parse(await page.locator('#saved-line-edit').textContent());
+ expect(saved.productItems.map(row=>row.productSellerId)).toEqual(['2'.repeat(24),'2'.repeat(24)]);
+ expect(saved.serviceItems[0].performerIds).toEqual(['1'.repeat(24)]);
+});
 import { randomUUID } from 'node:crypto';
 
 test('platform administration provisions privately and edits, suspends and revokes only the selected spa owner',async({page})=>{
@@ -355,7 +455,7 @@ test('product seller: owner must choose an active seller before saving products'
  await expect(page.locator('#saved-cashier')).toHaveText('');
  await seller.selectOption('2'.repeat(24));await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
  const saved=JSON.parse(await page.locator('#saved-cashier').textContent());
- expect(saved.action).toBe('productInvoice');expect(saved.values.productSellerId).toBe('2'.repeat(24));
+ expect(saved.action).toBe('productInvoice');expect(saved.values.items[0].productSellerId).toBe('2'.repeat(24));
  expect(saved.values.staffId).toBeUndefined();expect(saved.values.rate).toBeUndefined();
 });
 
@@ -366,7 +466,7 @@ test('product seller: staff defaults to self and cashier may choose another acti
  const seller=page.getByRole('combobox',{name:'Nhân viên bán sản phẩm',exact:true});
  await expect(seller).toHaveValue('1'.repeat(24));
  await seller.selectOption('2'.repeat(24));await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
- expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.productSellerId).toBe('2'.repeat(24));
+ expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.items[0].productSellerId).toBe('2'.repeat(24));
  await page.getByRole('button',{name:'Bỏ sản phẩm',exact:true}).click();
  await expect(seller).toHaveCount(0);
 });
@@ -382,7 +482,7 @@ test('product seller: ordinary staff can only select self in the field',async({p
  // The fixture only captures payloads. Backend tests separately reject sales
  // by non-cashiers; this assertion grants no new sales permission.
  await page.getByRole('button',{name:'Lưu toàn bộ giỏ'}).click();
- expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.productSellerId).toBe('1'.repeat(24));
+ expect(JSON.parse(await page.locator('#saved-cashier').textContent()).values.items[0].productSellerId).toBe('1'.repeat(24));
 });
 
 for(const [mode,item,action]of [['Bán gói mới','Gói dùng sau QA','sellPackage'],['Sản phẩm','Dầu gội QA','productInvoice']])test(`technician requirement: ${action} saves without a technician`,async({page})=>{

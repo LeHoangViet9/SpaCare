@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './ui.css';
 import './globals.css';
 import './public.css';
+import './platform.css';
 export const metadata: Metadata = {
   icons: { icon: '/icons/spacare.svg', apple: '/icons/spacare.svg' },
   title: 'SpaCare · Chăm sóc sắc đẹp & Quản lý Spa',

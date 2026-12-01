@@ -51,20 +51,39 @@ export async function invoiceReplacementIntegration(extraSpaIds:mongoose.Types.O
   const f=await fixture(true),d=input(f.invoice),{reason,...previewInput}=d;
   const immutable=async()=>({payments:await Payment.find(scope).lean(),cash:await CashEntry.find(scope).lean(),plans:await Treatment.find(scope).lean(),
     uses:await TreatmentUse.find(scope).select('+signature').lean(),appointments:await Appointment.find(scope).lean(),sessions:await Invoice.find({...scope,kind:'SESSION'}).lean()});
-  const before=await immutable(),count=await Invoice.countDocuments(scope),draft=await Payroll.create({...scope,staffId:old._id,month:spaDay().slice(0,7),baseSalary:0,commissionTotal:0,total:0});
+  const before=await immutable(),count=await Invoice.countDocuments(scope);
+  const draftResult=await call('savePayroll',{staffId:String(old._id),month:spaDay().slice(0,7),baseSalary:1000000});
+  const draft=(await Payroll.findById(draftResult.id))!,draftBefore=draft.toObject();
+  const originalShare=(await SharedSaleCommission.findOne({...scope,invoiceId:f.invoice._id,staffId:old._id}))!;
+  assert.equal(draft.status,'DRAFT');assert.equal(draft.needsRecalculation,false);
+  assert.equal(draft.commissionTotal,originalShare.amount);assert.equal(draft.saleCommissionTotal,originalShare.amount);
+  assert.equal(draft.total,1000000+originalShare.amount);assert.equal(draft.commissionCount,1);
+  assert.deepEqual(draft.sharedSaleCommissionIds.map(String),[String(originalShare._id)]);
   const preview:any=await call('previewPackageAdvisorReplacement',previewInput);assert.equal(preview.pool,87503);assert.equal(preview.uses.length,1);
   const key=randomUUID(),result:any=await call('replacePackageAdvisor',d,key);
+  const afterCommit=(await Payroll.findById(draft._id))!.toObject();
   assert.deepEqual(await call('replacePackageAdvisor',d,key),result);
+  assert.deepEqual((await Payroll.findById(draft._id))!.toObject(),afterCommit);
   await assert.rejects(call('replacePackageAdvisor',d),e=>(e as any).status===409);
   assert.equal(await Invoice.countDocuments(scope),count);assert.deepEqual(await immutable(),before);
   const current=await Invoice.findById(f.invoice._id);assert.notEqual(current!.effectiveCode,f.invoice.code);
   assert.equal(current!.documentHistory[0].status,'REPLACED');assert.equal(current!.documentHistory[0].snapshot.sellerName,old.name);
   assert.equal(String(current!.consultantId),String(other._id));assert.equal(String(current!.createdBy),String(owner._id));
-  assert.equal(current!.saleCommissionAccrued,87503);assert.equal((await Payroll.findById(draft._id))!.needsRecalculation,true);
-  await assert.rejects(call('approvePayroll',{id:String(draft._id),expectedTotal:0}),/Cập nhật bản nháp/);
+  assert.equal(current!.saleCommissionAccrued,87503);
+  assert.equal(afterCommit.status,'DRAFT');assert.equal(afterCommit.needsRecalculation,false);
+  assert.equal(afterCommit.serviceCommissionTotal,0);assert.equal(afterCommit.saleCommissionTotal,0);
+  assert.equal(afterCommit.commissionTotal,0);assert.equal(afterCommit.total,1000000);
+  assert.equal(afterCommit.commissionCount,2);
+  assert.deepEqual(afterCommit.createdAt,draftBefore.createdAt);assert.ok(afterCommit.updatedAt>draftBefore.updatedAt);
+  assert.deepEqual([afterCommit.commissionIds,afterCommit.invoiceLineCommissionIds,afterCommit.saleCommissionIds],[[],[],[]]);
+  // The old amount is still rejected, for amount mismatch rather than a stale flag.
+  await assert.rejects(call('approvePayroll',{id:String(draft._id),expectedTotal:draftBefore.total}),/Số tiền đã thay đổi/);
   const ledgers=await SharedSaleCommission.find({...scope,invoiceId:f.invoice._id}).lean();
   const sum=(staffId:unknown)=>ledgers.filter(r=>String(r.staffId)===String(staffId)).reduce((n,r)=>n+r.amount,0);
   assert.equal(sum(old._id),0);assert.equal(ledgers.reduce((n,r)=>n+r.amount,0),87503);
+  assert.deepEqual(afterCommit.sharedSaleCommissionIds.map(String).sort(),ledgers.filter(row=>String(row.staffId)===String(old._id)).map(row=>String(row._id)).sort());
+  const refreshAudit=(await Audit.findOne({...scope,action:'recalculateDraftPayroll',targetId:draft._id,'details.trigger':'replacePackageAdvisor'}))!;
+  assert.equal(refreshAudit.details.before.total,draftBefore.total);assert.equal(refreshAudit.details.after.total,1000000);
   assert.equal((await readInvoice(actor,d.id)).invoice.effectiveCode,result.code);
   const pdf=await invoiceExport(actor,d.id);assert.equal(pdf.filename,result.code+'.pdf');
   const history=await readCustomerHistory(actor,String(customer._id),'invoices',1);assert.equal(history.total,count);
@@ -96,7 +115,11 @@ export async function invoiceReplacementIntegration(extraSpaIds:mongoose.Types.O
   }
   const x=await fixture();const ledger=await SaleCommission.findOne({...scope,invoiceId:x.invoice._id});
   const payroll=await Payroll.create({...scope,staffId:old._id,month:'2020-01',baseSalary:0,total:0,commissionTotal:0,status:'APPROVED',saleCommissionIds:[ledger!._id]});
-  for(const status of ['APPROVED','PAID']) {payroll.status=status;await payroll.save();await assert.rejects(call('replacePackageAdvisor',input(x.invoice)),/payroll/);}
+  for(const status of ['APPROVED','PAID']) {
+    payroll.status=status;await payroll.save();const locked=payroll.toObject();
+    await assert.rejects(call('replacePackageAdvisor',input(x.invoice)),/payroll/);
+    assert.deepEqual((await Payroll.findById(payroll._id))!.toObject(),locked);
+  }
   payroll.saleCommissionIds=[];payroll.commissionIds=[ledger!._id];await payroll.save();await assert.rejects(call('replacePackageAdvisor',input(x.invoice)),/payroll/);
   payroll.commissionIds=[];
   payroll.saleCommissionIds=[];await payroll.save();ledger!.payrollId=payroll._id;await ledger!.save();
@@ -115,12 +138,17 @@ export async function invoiceReplacementIntegration(extraSpaIds:mongoose.Types.O
   // Fail after ledger/projection writes: the enclosing MongoDB transaction must roll back.
   const originalCreate=Audit.create;
   const rollbackBefore=await Invoice.findById(y.invoice._id).lean(),ledgerCount=await SaleCommission.countDocuments(scope),controlBefore=await Control.findOne(scope).lean();
+  const payrollsBefore=await Payroll.find(scope).sort({_id:1}).lean();let failedAfterPayrollSave=false;
   try {
-    Audit.create=(async()=>{throw new Error('synthetic late audit failure');}) as any;
+    Audit.create=(async function(...args:any[]){
+      if(args[0]?.[0]?.action==='recalculateDraftPayroll'){failedAfterPayrollSave=true;throw new Error('synthetic late audit failure');}
+      return (originalCreate as any).apply(Audit,args);
+    }) as any;
     await assert.rejects(call('replacePackageAdvisor',input(y.invoice)),/synthetic late audit failure/);
   } finally {Audit.create=originalCreate;}
   assert.deepEqual(await Invoice.findById(y.invoice._id).lean(),rollbackBefore);assert.equal(await SaleCommission.countDocuments(scope),ledgerCount);
   assert.deepEqual(await Control.findOne(scope).lean(),controlBefore);
+  assert.equal(failedAfterPayrollSave,true);assert.deepEqual(await Payroll.find(scope).sort({_id:1}).lean(),payrollsBefore);
   const race=await Promise.allSettled([call('replacePackageAdvisor',input(y.invoice)),call('replacePackageAdvisor',input(y.invoice))]);
   assert.equal(race.filter(r=>r.status==='fulfilled').length,1);
   // Using another real session after correction remains possible without touching the old evidence.
@@ -180,6 +208,11 @@ export async function invoiceReplacementP2Integration(extraSpaIds:mongoose.Types
     const result:any=await call('savePayroll',{staffId:String(person._id),month:period,baseSalary:1000000});
     drafts.push((await Payroll.findById(result.id))!.toObject());
   }
+  for(const draft of drafts){
+    assert.equal(draft.status,'DRAFT');assert.equal(draft.needsRecalculation,false);
+    const share=draft.month===month&&String(draft.staffId)!==String(next._id)?43750:0;
+    assert.equal(draft.saleCommissionTotal,share);assert.equal(draft.commissionTotal,share);assert.equal(draft.total,1000000+share);
+  }
   const invoice=(await Invoice.findById(sale.invoiceId))!;
   const data={id:sale.invoiceId,expectedUpdatedAt:invoice.updatedAt.toISOString(),expectedDocumentId:String(invoice._id),oldStaffId:String(old._id),newStaffId:String(next._id),reason:'Synthetic wrong package advisor'};
   const {reason,...previewData}=data;await call('previewPackageAdvisorReplacement',previewData);
@@ -201,10 +234,26 @@ export async function invoiceReplacementP2Integration(extraSpaIds:mongoose.Types
     assert.equal(row.earnedAt.getTime(),original.earnedAt.getTime());assert.equal(String(row.paymentId),String(payment._id));
   }
   assert.equal((await Invoice.findById(invoice._id))!.saleCommissionAccrued,87500);
+  const lockedPrior=[];
   for(const draft of drafts){
     const after=(await Payroll.findById(draft._id))!;
-    if(draft.month===month){assert.equal(after.needsRecalculation,true);await assert.rejects(call('approvePayroll',{id:String(after._id),expectedTotal:after.total}),/Cập nhật bản nháp/);}
-    else {assert.deepEqual(after.toObject(),draft);await call('approvePayroll',{id:String(after._id),expectedTotal:after.total});}
+    if(draft.month===month){
+      const staffRows=rows.filter(row=>String(row.staffId)===String(draft.staffId)),amount=String(draft.staffId)===String(old._id)?0:43750;
+      assert.equal(after.status,'DRAFT');assert.equal(after.needsRecalculation,false);
+      assert.equal(after.saleCommissionTotal,amount);assert.equal(after.serviceCommissionTotal,0);
+      assert.equal(after.commissionTotal,amount);assert.equal(after.total,1000000+amount);
+      assert.equal(after.commissionCount,staffRows.length);
+      assert.deepEqual(after.sharedSaleCommissionIds.map(String).sort(),staffRows.map(row=>String(row._id)).sort());
+      assert.deepEqual([after.commissionIds,after.invoiceLineCommissionIds,after.saleCommissionIds],[[],[],[]]);
+      assert.notDeepEqual(after.sharedSaleCommissionIds.map(String),draft.sharedSaleCommissionIds.map(String));
+      assert.deepEqual(after.createdAt,draft.createdAt);assert.ok(after.updatedAt>draft.updatedAt);
+    }else{
+      assert.deepEqual(after.toObject(),draft);await call('approvePayroll',{id:String(after._id),expectedTotal:after.total});
+      // Preserve both settled states while the later legacy replacement runs.
+      const locked=(await Payroll.findById(after._id))!;
+      if(String(locked.staffId)===String(other._id)){locked.status='PAID';locked.paidBy=owner._id;locked.paidAt=new Date();await locked.save();}
+      lockedPrior.push(locked.toObject());
+    }
   }
   const report=await readReport(actor,workspaceQuery(new URLSearchParams()));
   assert.equal(report.summary.total,1750000);assert.equal(report.summary.paid,1750000);assert.equal(report.summary.debt,0);assert.equal(report.inflow,1750000);
@@ -227,4 +276,12 @@ export async function invoiceReplacementP2Integration(extraSpaIds:mongoose.Types
   assert.equal(historicalInvoiceCode(migrated.documentHistory[0]),legacyLabel);
   const sequence=(await Control.findOne(scope))!.invoiceSequence;
   assert.equal(await backfillInvoiceCodes(spa._id),0);assert.equal((await Control.findOne(scope))!.invoiceSequence,sequence);
+  for(const locked of lockedPrior)assert.deepEqual((await Payroll.findById(locked._id))!.toObject(),locked);
+  // No savePayroll action is needed between replacement and approval.
+  for(const draft of drafts.filter(row=>row.month===month)){
+    const latest=(await Payroll.findById(draft._id))!;assert.equal(latest.needsRecalculation,false);
+    await call('approvePayroll',{id:String(latest._id),expectedTotal:latest.total});
+    const approved=(await Payroll.findById(draft._id))!;assert.equal(approved.status,'APPROVED');assert.equal(approved.total,latest.total);
+    assert.deepEqual(approved.sharedSaleCommissionIds.map(String),latest.sharedSaleCommissionIds.map(String));
+  }
 }

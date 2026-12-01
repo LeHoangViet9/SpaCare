@@ -1,5 +1,15 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Quản trị và nhập dữ liệu nền tảng — 01/12/2026
+
+CONFIRMED theo yêu cầu người dùng: quản trị nền tảng có tổng quan thực, danh sách tìm/lọc/phân trang, chi tiết spa và nhập Excel theo tenant được chọn, xem trước rồi xác nhận. Giữ route đăng nhập và quyền hiện hữu; không tự tạo dữ liệu demo hay nhập lịch sử tài chính. Phạm vi triển khai tạo mới khách hàng/dịch vụ/sản phẩm; chưa nhập nhân viên do model gắn tài khoản đăng nhập. Giới hạn kỹ thuật, chống trùng và không hỗ trợ cập nhật/rollback được ghi rõ là PROPOSED trong [luồng nhập](PLATFORM_DATA_IMPORT.md).
+
+## Điện thoại tùy chọn và lương nháp tự cập nhật — 30/11/2026
+
+CONFIRMED theo yêu cầu mới nhất: khách hàng không bắt buộc có số điện thoại; thiếu/rỗng/toàn khoảng trắng đều hợp lệ. Có nhập vẫn chuẩn hóa, kiểm định dạng và trùng trong spa như trước. Lương DRAFT tự cập nhật hoa hồng khi bán hàng/thu tiền/điều chỉnh đủ điều kiện; APPROVED/PAID bất biến. Yêu cầu này thay việc bắt bấm Cập nhật nháp sau mỗi phát sinh bán hàng; quy trình duyệt, nghỉ, thưởng/khấu trừ và guard số tiền không thay đổi.
+
+CONFIRMED theo xác nhận tiếp theo: mỗi dòng sản phẩm lưu người bán riêng. Giữ nguyên tổng quỹ 5% và làm tròn tổng cấp hóa đơn, phân bổ theo tỷ trọng giá trị sản phẩm đã thu của từng người; phần lẻ xử lý ổn định, xác định được, không làm tròn 5% riêng từng người. Dịch vụ lưu/hiển thị đủ hai KTV theo thứ tự chọn; người đầu là KTV chính và hưởng toàn bộ hoa hồng cố định hiện có, không chia đôi hoặc nhân đôi. DRAFT tự cập nhật, APPROVED/PAID bất biến. Quyết định này thay các mô tả chỉ lưu người bán ở cấp hóa đơn và chỉ lưu/gửi KTV đầu tiên; không khôi phục người chưa từng được lưu trong lịch sử.
+
 ## Quản trị nền tảng Spa — 30/11/2026
 
 CONFIRMED bổ sung theo yêu cầu sửa review: không lưu verifier mật khẩu nhanh trong fingerprint; suspend chặn tạo event/reminder và gửi event đã chờ. Sửa thông tin OWNER không đổi active; bật/tắt là thao tác riêng có phiên bản và trả 409 khi cũ. URL ảnh mới phải đi qua guard; purge/invalidate cache URL cũ là cổng phát hành bắt buộc, không thực hiện thao tác Production trong phiên này.
@@ -90,7 +100,7 @@ Danh sách đối chiếu từ form tạo/model: khách, ngày hóa đơn, nội
 
 CONFIRMED: không mất buổi đã dùng, dịch vụ đã thực hiện, nguồn tiền, tồn kho hoặc lương chốt. Các hạn chế kỹ thuật bảo thủ và quy trình còn thiếu được ghi PROPOSED trong BR-INV-CONTENT-001. Chỉ local, không sửa dữ liệu thật/deploy/commit/merge.
 
-OPEN về dữ liệu KTV: Thu ngân có điều khiển chọn nhiều KTV nhưng cashierActions hiện chỉ gửi phần tử đầu; model dòng chỉ lưu performerId. Form sửa điền đúng một KTV đã lưu, không thể phục hồi những người chưa được lưu. Chưa bổ sung model nhiều KTV hay quy tắc chia hoa hồng mới trong thay đổi này.
+Lịch sử, được bổ sung bởi xác nhận 30/11/2026: trước đây Thu ngân chỉ gửi phần tử KTV đầu và model chỉ lưu performerId. Phiên bản mới lưu danh sách theo thứ tự, giữ hoa hồng cho KTV đầu. Không thể phục hồi người chưa từng được lưu trong lịch sử cũ.
 
 ## Ngày thực nhận khi lập hóa đơn hồi tố — 08/11/2026
 

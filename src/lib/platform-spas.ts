@@ -8,7 +8,7 @@ import type { PlatformActor } from './platform-auth';
 import { ensure } from './rules';
 import { assertWritesAllowed } from './write-freeze';
 
-async function requireAdmin(actor: PlatformActor, session?: mongoose.ClientSession, write = false) {
+export async function requireAdmin(actor: PlatformActor, session?: mongoose.ClientSession, write = false) {
   const query = write
     ? PlatformAdmin.findOneAndUpdate({ _id: actor.id, role: 'PLATFORM_ADMIN', active: true }, { $inc: { revision: 1 } }, { session })
     : PlatformAdmin.findOne({ _id: actor.id });
@@ -30,7 +30,8 @@ export async function assertPlatformIndexes() {
         : !index.partialFilterExpression && !index.sparse)), 'Chưa hoàn tất index quản trị. Xem runbook trước khi ghi.', 503);
   }
 }
-const spaView = (spa: any) => ({ id: String(spa._id), name: spa.name, slug: spa.slug || '', active: spa.active !== false, publicEnabled: spa.publicEnabled === true });
+export const spaView = (spa: any) => ({ id: String(spa._id), name: spa.name, slug: spa.slug || '', active: spa.active !== false, publicEnabled: spa.publicEnabled === true,
+  createdAt:spa.createdAt?.toISOString?.()||null });
 const ownerView = (user: any) => ({ id: String(user._id), spaId: String(user.spaId), name: user.name, email: user.email || '', phone: user.phone || '', active: user.active === true, updatedAt: user.updatedAt?.toISOString() || null });
 export async function listPlatformSpas(actor: PlatformActor, raw: unknown) {
   await connect(); await requireAdmin(actor);
@@ -39,9 +40,10 @@ export async function listPlatformSpas(actor: PlatformActor, raw: unknown) {
   const filter = { ...(text ? { $or: [{ name: { $regex: text, $options: 'i' } }, { slug: { $regex: text, $options: 'i' } }] } : {}),
     ...(query.status === 'active' ? { active: { $ne: false } } : query.status === 'suspended' ? { active: false } : {}) };
   const total = await Spa.countDocuments(filter);
-  const rows = await Spa.find(filter).select('name slug active publicEnabled').sort({ _id: -1 }).skip((query.page - 1) * 20).limit(20).lean();
+  const page=Math.min(query.page,Math.max(1,Math.ceil(total/20)));
+  const rows = await Spa.find(filter).select('name slug active publicEnabled createdAt').sort({ _id: -1 }).skip((page - 1) * 20).limit(20).lean();
   const owners = await User.find({ spaId: { $in: rows.map(row => row._id) }, role: 'OWNER' }).select('spaId name email phone active updatedAt').lean();
-  return { rows: rows.map(row => ({ ...spaView(row), owners: owners.filter(user => String(user.spaId) === String(row._id)).map(ownerView) })), total, page: query.page };
+  return { rows: rows.map(row => ({ ...spaView(row), owners: owners.filter(user => String(user.spaId) === String(row._id)).map(ownerView) })), total, page };
 }
 export async function platformSpaOperation(actor: PlatformActor, action: string, raw: unknown, key: string) {
   assertWritesAllowed();

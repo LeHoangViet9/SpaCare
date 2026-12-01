@@ -78,9 +78,10 @@ assert.equal(optionalPerformers.data.staffId,undefined);
 assert.equal(optionalPerformers.data.items[0].performerId,'a');
 assert.equal(optionalPerformers.data.items[1].performerId,'b');
 
-// performerIds mapping to single performerId in cashierActions
+// All performers survive the payload; first selection remains primary.
 const multiPerformerService=cashierActions({...base,staffId:'',services:[{_id:'s1',total:'100',performerIds:['staff-a','staff-b']},{_id:'s2',total:'200',performerIds:['staff-b']}],sessions:[],products:[],packages:[]})[0];
 assert.equal(multiPerformerService.data.items[0].performerId,'staff-a');
+assert.deepEqual(multiPerformerService.data.items[0].performerIds,['staff-a','staff-b']);
 assert.equal(multiPerformerService.data.items[1].performerId,'staff-b');
 
 const optionalSession=cashierActions({...base,staffId:'',services:[{_id:'s2',total:'200',performerId:'a'}],sessions:[{_id:'t1',serviceId:'s1',remaining:3,performerId:'b'}],products:[],packages:[]})[0];

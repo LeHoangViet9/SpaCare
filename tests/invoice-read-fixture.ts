@@ -102,6 +102,18 @@ assert.ok(detail.handling, 'main handling reasons remain available with separate
 const withSessions = await readInvoice(owner,id);
 assert.equal(withSessions.invoice.treatmentSessions?.[0].performerName,'Quỳnh');
 
+(invoice as any).serviceItems[0].performerIds=[staffA,staffB];
+(invoice as any).serviceItems[0].performerNames=['Thư','Quỳnh'];
+(invoice as any).productItems=[{productId:'product-a',name:'Dầu gội A',quantity:1,unit:'chai',unitPrice:100,total:100,productSellerName:'Người bán A'},
+  {productId:'product-b',name:'Dầu gội B',quantity:1,unit:'chai',unitPrice:200,total:200,productSellerName:'Người bán B'}];
+const twoPerformers=await readInvoice(owner,id);
+assert.equal(twoPerformers.invoice.serviceItems?.[0].performerName,'Thư, Quỳnh');
+const peoplePrint=await invoiceExport(owner,id);
+const printed=JSON.stringify(peoplePrint);
+assert.ok(printed.includes('Kỹ thuật viên: Thư, Quỳnh'));
+assert.ok(printed.includes('Người bán: Người bán A'));
+assert.ok(printed.includes('Người bán: Người bán B'));
+
 // Display decisions come from scoped operational references, not only invoice metadata.
 (invoice as any).kind='SERVICE';delete (invoice as any).productItems;delete (invoice as any).productId;delete (invoice as any).packageItems;
 mock.method(Payment,'find',()=>query([]));mock.method(CashEntry,'find',()=>query([]));

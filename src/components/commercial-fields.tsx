@@ -50,6 +50,7 @@ export default function CommercialFields({ action, data, disabled, customerId, i
     <label>Hạn thanh toán<input name="dueDate" type="date"/></label>
     <small>Hạn thanh toán không bắt buộc. Để trống nếu chưa có hạn.</small>
     {!treatment && <InvoiceDiscountFields subtotal={subtotal} value={discount} onChange={setDiscount} disabled={disabled}/>}
+    {!packageSale && !treatment && <label>Kỹ thuật viên cùng thực hiện<select name="additionalPerformerId"><option value="">Không có</option>{data.staff.filter((p:Row)=>p.active&&['OWNER','STAFF'].includes(p.role)).map((p:Row)=><option key={p._id} value={p._id}>{p.name}</option>)}</select><small>Hoa hồng thuộc người thực hiện chính đã chọn.</small></label>}
     {!packageSale && !treatment && customerId && selection && <InvoiceCardPayment key={customerId+selection+total+receiptTotal} customerId={customerId} total={receiptTotal} disabled={disabled} onAppliedChange={setAppliedCard} defaultReceivedOn={issuedOn||data.today}/>}
     {appliedCard===0&&<CreationPayments issuedOn={issuedOn} today={data.today} total={receiptTotal} disabled={disabled}/>}
     {treatment && <TreatmentConfirmations key={treatmentIds.join(',')} treatments={selectedTreatments} disabled={disabled} staffOptions={data.staff || []}/>}

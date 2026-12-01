@@ -1,5 +1,7 @@
 import {withFixtureProductSeller} from './product-seller-input';
+import {availableFixtureStaffPhone,staffPhoneIntegration} from './staff-phone-integration';
 import { platformAdminIntegration } from './platform-admin-integration';
+import {platformImportIntegration} from './platform-import-integration';
 import {invoiceAdjustmentIntegration} from './invoice-adjustment-integration';
 import {productCommissionIntegration} from './product-commission-integration';
 import {invoiceContentIntegration} from './invoice-content-integration';
@@ -59,6 +61,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     await assertConnectedServerIdentity(mongoose.connection, target);
     await inspectIntegrationSchema(mongoose.connection, allModels);
     await t.test('platform administration: roles, atomic provisioning, rollback, suspension and tenant isolation', () => platformAdminIntegration(extraSpaIds));
+    await t.test('platform Excel import: staged tenant binding, atomic batch, safe schemas and audit',()=>platformImportIntegration(extraSpaIds));
     const spa = await Spa.create({ name: `Integration ${randomUUID()}` }); spaId = spa._id;
     const owner = await User.create({ spaId, name: 'Owner test', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'OWNER', cashier: true });
     const staff = await User.create({ spaId, name: 'Staff test', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'STAFF', cashier: false });
@@ -67,6 +70,19 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     const employee: Actor = { ...actor, id: String(staff._id), role: 'STAFF', cashier: false };
     const call = (action: string, data: unknown, key = randomUUID()) => operate(actor, action, withFixtureProductSeller(action,data,actor.id), key);
     await call('openDay', { day: spaDay(), opening: 0 });
+    await t.test('customer phone is optional and nonempty duplicates still fail', async () => {
+      const a = await call('customer', { name: 'Without phone A', phone: '  ' });
+      const b = await call('customer', { name: 'Without phone B' });
+      assert.equal((await Customer.findOne({ spaId, _id: a.id }))?.phone, undefined);
+      assert.equal((await Customer.findOne({ spaId, _id: b.id }))?.phone, undefined);
+      await call('updateCustomer', { id: a.id, name: 'Edited without phone', phone: '' });
+      const c = await call('customer', { name: 'With phone', phone: '+84 900 000 099' });
+      await assert.rejects(call('customer', { name: 'Duplicate', phone: '0900 000 099' }), (e: any) => e.status === 409);
+      await assert.rejects(call('updateCustomer', { id: b.id, name: 'Duplicate update', phone: '0900000099' }), (e: any) => e.status === 409);
+      await assert.rejects(call('customer', { name: 'Invalid', phone: '123' }));
+      await call('updateCustomer', { id: c.id, name: 'Removed phone', phone: '  ' });
+      assert.equal((await Customer.findOne({ spaId, _id: c.id }))?.phone, undefined);
+    });
     await t.test('retired programs preserve manual discounts and historical snapshots',()=>discountProgramIntegration(extraSpaIds));
     await t.test('package print reads saved sessions per package without changing stored data',()=>invoicePackageProgressIntegration(extraSpaIds));
     await t.test('new invoice discounts preserve charges, receipts, commissions and atomic retry',()=>invoiceDiscountIntegration(extraSpaIds));
@@ -1282,11 +1298,8 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     await call('updateCustomer', { id: customer.id, name: 'Updated', phone: '0900000000' });
     await call('updateService', { id: service.id, name: 'Updated service', price: 350000, duration: 60 });
     await assert.rejects(operate(employee, 'updateService', { id: service.id, name: 'Denied', price: 1, duration: 5 }, randomUUID()));
-    const phoneAccount = await call('user', { name: 'Phone staff', phone: '0989000002', password: randomUUID() });
-    assert.equal((await User.findById(phoneAccount.id))!.email, undefined);
-    await assert.rejects(call('user', { name: 'Duplicate', phone: '+84 989 000 002', password: randomUUID() }), /Số điện thoại đã tồn tại/);
-    await assert.rejects(call('user', { name: 'Missing phone', password: randomUUID() }));
-    await call('updateUser', { id: String(staff._id), name: 'Updated staff', phone: '0989000001', cashier: false });
+    await t.test('staff phone login accepts a unique fixture identity and rejects normalized duplicates',()=>staffPhoneIntegration(actor));
+    await call('updateUser', { id: String(staff._id), name: 'Updated staff', phone: await availableFixtureStaffPhone(), cashier: false });
     await call('userStatus', { id: String(staff._id), active: false });
     await assert.rejects(operate(employee, 'customer', { name: 'Denied', phone: '0911111111' }, randomUUID()));
     await call('userStatus', { id: String(staff._id), active: true });
@@ -1595,7 +1608,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       audit: await Audit.countDocuments({ spaId }), keys: await Idempotency.countDocuments({ spaId }),
       control: (await Control.findOne({ spaId }))!.revision,
     });
-    const cashierRecord = await call('user', { name: 'Cashier test', phone: '0989000003', password: randomUUID(), cashier: true });
+    const cashierRecord = await call('user', { name: 'Cashier test', phone: await availableFixtureStaffPhone(), password: randomUUID(), cashier: true });
     const cashier: Actor = { ...employee, id: cashierRecord.id, cashier: true };
 
     await t.test('quyền lấy lại từ DB; STAFF/thu ngân không sửa giao dịch, MANAGER chưa được hỗ trợ', async () => {

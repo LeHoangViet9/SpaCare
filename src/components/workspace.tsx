@@ -331,12 +331,12 @@ export default function Workspace() {
     setModal({ title: 'Thanh toán', action: 'splitPayment', defaults: { invoice: r }, fields: [] });
   };
   const consultantField: Field = { key: 'consultantId', label: 'Nhân viên tư vấn', optional: true, options: choices('staff', r => r.name), hint: 'Để trống khi bán: dùng người tư vấn mặc định của khách.' };
-  const customerButton = <button className="primary" onClick={() => open('Thêm khách hàng', 'customer', [{ key: 'name', label: 'Họ và tên' }, { key: 'phone', label: 'Số điện thoại', type: 'tel' }, { key: 'notes', label: 'Ghi chú', optional: true }])}>＋ Thêm khách hàng</button>;
+  const customerButton = <button className="primary" onClick={() => open('Thêm khách hàng', 'customer', [{ key: 'name', label: 'Họ và tên' }, { key: 'phone', label: 'Số điện thoại (không bắt buộc)', type: 'tel', optional: true }, { key: 'notes', label: 'Ghi chú', optional: true }])}>＋ Thêm khách hàng</button>;
   const packageField: Field = { key: 'treatmentId', label: 'Gói liệu trình (để trống nếu dịch vụ lẻ)', optional: true, options: data.treatments.filter((t: Row) => treatmentAvailable(t) && t.serviceId).map((t: Row) => [t._id, t.name + ' · ' + packageLabel(t)]), optionScopes: Object.fromEntries(data.treatments.map((t: Row) => [t._id, { customerId: t.customerId, serviceId: t.serviceId }])), hint: 'Chọn khách để thấy toàn bộ liệu trình còn dùng được. Chọn gói sẽ tự chọn đúng dịch vụ. Một gói phù hợp sẽ được gợi ý; nhiều gói thì chọn đúng gói khách muốn dùng. Để trống nếu muốn mua dịch vụ lẻ.' };
   const appointmentFields: Field[] = [customerField, serviceField, packageField, { key: 'staffId', optional: true, label: 'Nhân viên thực hiện', options: choices('staff', r => r.name) }, { key: 'startAt', label: 'Bắt đầu · giờ Việt Nam', type: 'datetime-local' }, { key: 'notes', label: 'Ghi chú', optional: true }];
   const bookCustomer = (id?: string) => { setDetail(null); open('Tạo lịch hẹn', 'appointment', appointmentFields, { ...(id ? { customerId: id } : {}), ...(!finance ? { staffId: data.user.id } : {}) }); };
   const appointmentButton = <button className="primary" onClick={() => bookCustomer()}>＋ Đặt lịch</button>;
-  const customerFields: Field[] = [{ key: 'name', label: 'Họ và tên' }, { key: 'phone', label: 'Số điện thoại', type: 'tel' }, { key: 'notes', label: 'Ghi chú', optional: true }, consultantField];
+  const customerFields: Field[] = [{ key: 'name', label: 'Họ và tên' }, { key: 'phone', label: 'Số điện thoại (không bắt buộc)', type: 'tel', optional: true }, { key: 'notes', label: 'Ghi chú', optional: true }, consultantField];
   const categoryField: Field = { key: 'category', label: 'Nhóm dịch vụ', type:'service-group', optional: true };
   const commissionField: Field = { key: 'commission', optional:true, label: 'Hoa hồng cố định / lần thực hiện (VNĐ)', type: 'number', min: 0, max: 1_000_000_000_000 };
   const serviceFields: Field[] = [categoryField, commissionField, { key: 'name', label: 'Tên dịch vụ' }, { key: 'price', label: 'Giá (VNĐ)', type: 'number', min: 1 }];
@@ -660,6 +660,10 @@ export function FormModal({ spec, busy, error, fieldErrors={}, onClose, onSubmit
       }
     }
     if (spec.action === 'invoice' && fd.get('cashCard')) values.cashCard = JSON.parse(String(fd.get('cashCard')));
+    if (spec.action === 'invoice' && fd.get('additionalPerformerId')) {
+      if(!values.staffId) {setLocalError('Chọn kỹ thuật viên chính trước khi chọn người cùng thực hiện.');return;}
+      values.performerIds=[values.staffId,String(fd.get('additionalPerformerId'))];
+    }
     if (spec.action === 'invoice' && !String(values.description || '').trim()) delete values.description;
     if (spec.action === 'invoice' && fd.get('treatmentId')) {
       const drawn = JSON.parse(String(fd.get('signature') || 'null'));
