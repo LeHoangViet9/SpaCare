@@ -1,6 +1,18 @@
 import mongoose from 'mongoose';
 
 let pending: Promise<typeof mongoose> | undefined;
+let previewDiagnosticLogged = false;
+
+function logPreviewDatabaseTarget(connection: typeof mongoose.connection) {
+  if (process.env.VERCEL_ENV !== 'preview' || !connection.db || previewDiagnosticLogged) return;
+  try {
+    console.info(JSON.stringify({
+      hostname: connection.host,
+      database: connection.db.databaseName,
+    }));
+    previewDiagnosticLogged = true;
+  } catch { /* Diagnostics must not fail a successful connection. */ }
+}
 
 export type DatabaseErrorCode = 'DB_CONFIG_MISSING' | 'DB_CONFIG_INVALID' | 'DB_AUTH_FAILED' | 'DB_DNS_FAILED' | 'DB_CONNECTION_FAILED';
 
@@ -23,19 +35,14 @@ export function databaseErrorCode(error: unknown): DatabaseErrorCode {
 export async function connect() {
   const uri = process.env.MONGODB_URI;
   if (!uri?.trim()) throw new DatabaseUnavailableError('DB_CONFIG_MISSING');
-  if (mongoose.connection.readyState === 1) return mongoose;
+  if (mongoose.connection.readyState === 1) {
+    logPreviewDatabaseTarget(mongoose.connection);
+    return mongoose;
+  }
   pending ??= mongoose
     .connect(uri, { serverSelectionTimeoutMS: 8000, autoIndex: false })
     .then(client => {
-      // Temporary Preview diagnostic: use the connected target, never the URI.
-      if (process.env.VERCEL_ENV === 'preview' && client.connection.db) {
-        try {
-          console.info(JSON.stringify({
-            hostname: client.connection.host,
-            database: client.connection.db.databaseName,
-          }));
-        } catch { /* Diagnostics must not fail a successful connection. */ }
-      }
+      logPreviewDatabaseTarget(client.connection);
       return client;
     })
     .catch(e => {
