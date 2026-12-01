@@ -55,6 +55,42 @@ test('connection shares in-flight work, retries failures and reconnects after a 
   }
 });
 
+test('temporary DB target log is Preview-only, after successful connection, with exactly two safe fields', async t => {
+  const saved = { uri: process.env.MONGODB_URI, env: process.env.VERCEL_ENV, state: mongoose.connection.readyState };
+  const logs = t.mock.method(console, 'info', () => {});
+  let resolveConnection;
+  const connected = { connection: { host: 'actual-node.example.test', db: { databaseName: 'spacare_preview' } } };
+  const driver = t.mock.method(mongoose, 'connect', () => new Promise(resolve => { resolveConnection = resolve; }));
+  try {
+    mongoose.connection.readyState = 0;
+    process.env.MONGODB_URI = 'mongodb://secret-user:secret-password@configured.example.test/configured_db';
+    process.env.VERCEL_ENV = 'preview';
+    const first = connect(), concurrent = connect();
+    assert.equal(logs.mock.callCount(), 0);
+    resolveConnection(connected);
+    await Promise.all([first, concurrent]);
+    assert.equal(logs.mock.callCount(), 1);
+    assert.deepEqual(logs.mock.calls[0].arguments, [JSON.stringify({ hostname: 'actual-node.example.test', database: 'spacare_preview' })]);
+    driver.mock.mockImplementation(() => Promise.reject(new Error('secret-driver-message')));
+    await assert.rejects(connect(), e => e.code === 'DB_CONNECTION_FAILED');
+    assert.equal(logs.mock.callCount(), 1);
+    driver.mock.mockImplementation(() => Promise.resolve(connected));
+    for (const env of ['production', 'development', undefined]) {
+      if (env === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = env;
+      await connect();
+    }
+    assert.equal(logs.mock.callCount(), 1);
+    process.env.VERCEL_ENV = 'preview';
+    logs.mock.mockImplementation(() => { throw new Error('unavailable log sink'); });
+    assert.equal(await connect(), connected);
+  } finally {
+    mongoose.connection.readyState = saved.state;
+    if (saved.uri === undefined) delete process.env.MONGODB_URI; else process.env.MONGODB_URI = saved.uri;
+    if (saved.env === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = saved.env;
+  }
+});
+
 test('HTTP errors never log raw secrets and classify expected rejections', async t => {
   const errors = t.mock.method(console, 'error', () => {});
   const warnings = t.mock.method(console, 'warn', () => {});

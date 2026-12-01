@@ -1,5 +1,13 @@
 # Sửa Origin đăng nhập Vercel Preview
 
+## Log tạm xác minh database thực tế — 01/12/2026
+
+`src/lib/db.ts` chỉ khi `VERCEL_ENV=preview`, sau khi `mongoose.connect` thành công, ghi một dòng JSON chỉ có `hostname` từ `connection.host` và `database` từ `connection.db.databaseName`. Không đọc file env local để chẩn đoán, không parse/log URI, credentials hoặc request. Production/local và kết nối lỗi không sinh dòng này. Các request dùng chung lần kết nối đang chờ chỉ sinh một dòng; tái sử dụng kết nối đã mở không log lại. Lỗi log sink không làm hỏng kết nối.
+
+Sau khi thay đổi này được phát hành lên Preview trong một bước được cho phép riêng, vào Vercel project `spacare` → deployment Preview đúng nhánh `feature/platform-spa-admin` → Runtime Logs. Lọc request `/api/auth/login` và mức Info; tìm dòng JSON có đúng hai key `hostname`, `database` sau một lần kết nối mới thành công. Có thể cần request trên instance mới vì kết nối tái sử dụng không ghi lại. Chưa có log runtime của thay đổi khi mới sửa local.
+
+Với Atlas SRV, `connection.host` có thể là hostname node replica set thực tế, khác SRV hostname `spacare-staging.vufhaa2.mongodb.net`. Không kết luận nhầm môi trường chỉ dựa vào khác biệt này; đối chiếu node với cluster staging và yêu cầu database `spacare_preview` trước bất kỳ reset nào. Chưa xác minh đích thì dừng. Xóa khối diagnostic sau khi xác minh xong. Bản sửa này không thêm endpoint, đổi env, kết nối database thủ công hoặc reset dữ liệu.
+
 ## Nguyên nhân và phạm vi
 
 Nhánh `feature/platform-spa-admin`, HEAD trước sửa `829a024`, chỉ so sánh Origin với `new URL(APP_ORIGIN).origin` tại `checkOrigin`. Login gọi guard trước validation/DB. Với trang `https://spacare-1oy9m6nkh-hviet15.vercel.app/login`, request bị 403 khi APP_ORIGIN thiếu hoặc có origin khác. Host/Referer không được xét. Repo không chứa cấu hình runtime/dashboard của deployment; chưa xác minh giá trị APP_ORIGIN thực tế hoặc SHA đang chạy trên Vercel. Không kết luận giá trị Production từ lỗi 403.

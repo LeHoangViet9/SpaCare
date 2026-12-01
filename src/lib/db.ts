@@ -26,6 +26,18 @@ export async function connect() {
   if (mongoose.connection.readyState === 1) return mongoose;
   pending ??= mongoose
     .connect(uri, { serverSelectionTimeoutMS: 8000, autoIndex: false })
+    .then(client => {
+      // Temporary Preview diagnostic: use the connected target, never the URI.
+      if (process.env.VERCEL_ENV === 'preview' && client.connection.db) {
+        try {
+          console.info(JSON.stringify({
+            hostname: client.connection.host,
+            database: client.connection.db.databaseName,
+          }));
+        } catch { /* Diagnostics must not fail a successful connection. */ }
+      }
+      return client;
+    })
     .catch(e => {
       throw new DatabaseUnavailableError(databaseErrorCode(e));
     })
