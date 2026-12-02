@@ -1,5 +1,6 @@
 import { parseMoney } from './currency';
 import { useToken } from './treatment-rules';
+import { createUuid } from './uuid';
 type Row=Record<string,any>;
 export function toggleCartItem(items:Row[],row:Row,defaults:Row={}):Row[]{
   if(items.some(item=>item._id===row._id))return items.filter(item=>item._id!==row._id);
@@ -8,7 +9,7 @@ export function toggleCartItem(items:Row[],row:Row,defaults:Row={}):Row[]{
 }
 export function addServiceItem(items:Row[],row:Row):Row[]{
   if(items.length>=30)throw new Error('Tối đa 30 dịch vụ trong giỏ.');
-  return [...items,{...row,lineId:crypto.randomUUID(),total:String(row.price),performerIds:[]}];
+  return [...items,{...row,lineId:createUuid(),total:String(row.price),performerIds:[]}];
 }
 export function removeServiceItem(items:Row[],lineId:string):Row[]{
   return items.filter(item=>item.lineId!==lineId);
@@ -18,7 +19,7 @@ export function updateServiceItemPerformers(items:Row[],lineId:string,performerI
 }
 export function addPackageItem(items:Row[],row:Row):Row[]{
   if(items.length>=30)throw new Error('Tối đa 30 gói trong giỏ.');
-  return [...items,{...row,cartId:crypto.randomUUID(),total:String(row.price),startsOn:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}),promotion:'',giftCashCardAmount:'0',gifts:[]}];
+  return [...items,{...row,cartId:createUuid(),total:String(row.price),startsOn:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}),promotion:'',giftCashCardAmount:'0',gifts:[]}];
 }
 export function removePackageItem(items:Row[],cartId:string):Row[]{
   return items.filter(item=>item.cartId!==cartId);

@@ -9,6 +9,7 @@ import {packageLabel,timedPackage,treatmentDay,packageExpiry} from '@/lib/treatm
 import {formatCurrency,parseMoney} from '@/lib/currency';
 import {cashierCatalog,type CashierMode} from '@/lib/cashier-catalog';
 import {cashierActions,toggleCartItem,addServiceItem,removeServiceItem,updateServiceItemPerformers,addPackageItem} from '@/lib/cashier-cart';
+import {createUuid} from '@/lib/uuid';
 import {isValidSignature} from '@/lib/signature';
 import CustomerPicker from './customer-picker';
 import MoneyInput from './money-input';
@@ -116,7 +117,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
    setError('');
    try{
      if(browseMode==='service')setServiceItems(old=>addServiceItem(old,row));
-     else if(browseMode==='session'){if(sessionItems.length>=30)throw new Error('Tối đa 30 lượt trong giỏ.');if(!timedPackage(row) && sessionItems.filter(item=>item._id===row._id).length>=row.remaining)throw new Error('Không đủ số buổi còn lại.');setSessionItems(old=>[...old,{...row,cartId:crypto.randomUUID()}]);}
+     else if(browseMode==='session'){if(sessionItems.length>=30)throw new Error('Tối đa 30 lượt trong giỏ.');if(!timedPackage(row) && sessionItems.filter(item=>item._id===row._id).length>=row.remaining)throw new Error('Không đủ số buổi còn lại.');setSessionItems(old=>[...old,{...row,cartId:createUuid()}]);}
      else if(browseMode==='product')setProductItems(old=>toggleCartItem(old,row,{unitPrice:String(row.price),quantity:'1',productSellerId:defaultProductSeller}));
      else setPackageItems(old=>addPackageItem(old,row));
    }catch(e){setError((e as Error).message);}
@@ -150,7 +151,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
      resetSelection();if(!detail)return;
      setCustomer(detail.customer);setAppointment(detail);
      if(detail.invoice)return;
-     setServiceItems(detail.services.map((row:Row)=>({...row,lineId:crypto.randomUUID(),total:String(row.price),performerIds:detail.appointment.staffId ? [detail.appointment.staffId] : []})));
+     setServiceItems(detail.services.map((row:Row)=>({...row,lineId:createUuid(),total:String(row.price),performerIds:detail.appointment.staffId ? [detail.appointment.staffId] : []})));
      setSessionItems(detail.treatments);setPerformerId(detail.appointment.staffId || '');
    }}/>
    </div>}
@@ -185,7 +186,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
      {(timedPackage(item)) && <label>Ngày bắt đầu<input type="date" required value={item.startsOn} onChange={e=>updatePackage(pkgId,{startsOn:e.target.value})}/><small>{timedPackage(item) && item.startsOn ? 'Dự kiến hết hạn: '+packageExpiry(item.startsOn,item.durationMonths):'Theo thỏa thuận gói.'} Gói triệt 36 tháng tính theo ngày mua.</small></label>}
      <label>Tên/ghi chú ưu đãi<input maxLength={2000} value={item.promotion} required={item.gifts.length>0 || amountOf(item.giftCashCardAmount)>0} placeholder="Ví dụ: ưu đãi tháng 10, mua gói tặng gội đầu" onChange={e=>updatePackage(pkgId,{promotion:e.target.value})}/><small>Ghi tên chương trình để tra cứu; cần nhập khi tặng dịch vụ hoặc thẻ tiền.</small></label>
      {item.gifts.map((gift:Row,index:number)=><div key={gift.id} className="gift-row"><label>Dịch vụ lẻ tặng 1 lần · 0đ<select required value={gift.serviceId} onChange={e=>updatePackage(pkgId,{gifts:item.gifts.map((row:Row,i:number)=>i===index?{...row,serviceId:e.target.value}:row)})}><option value="">Chọn dịch vụ tặng…</option>{data.services.filter((s:Row)=>s.active).map((s:Row)=><option key={s._id} value={s._id}>{s.name} · 1 lần</option>)}</select></label><button type="button" onClick={()=>updatePackage(pkgId,{gifts:item.gifts.filter((_:Row,i:number)=>i!==index)})}>Bỏ quà tặng</button></div>)}
-     <button type="button" disabled={item.gifts.length>=20 || !data.services.some((s:Row)=>s.active)} onClick={()=>updatePackage(pkgId,{gifts:[...item.gifts,{id:crypto.randomUUID(),serviceId:''}]})}>+ Tặng dịch vụ lẻ 0đ</button>
+     <button type="button" disabled={item.gifts.length>=20 || !data.services.some((s:Row)=>s.active)} onClick={()=>updatePackage(pkgId,{gifts:[...item.gifts,{id:createUuid(),serviceId:''}]})}>+ Tặng dịch vụ lẻ 0đ</button>
      <label>Thẻ tiền tặng kèm (VNĐ)<MoneyInput value={item.giftCashCardAmount} min={0} required onValueChange={giftCashCardAmount=>updatePackage(pkgId,{giftCashCardAmount})}/></label>
    </section>;
    }}/>
