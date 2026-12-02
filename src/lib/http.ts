@@ -1,4 +1,4 @@
-import { log, requestId, type LogContext } from './logger';
+import { log, logDatabaseConfigDiagnostic, requestId, type LogContext } from './logger';
 import { DomainError } from './rules';
 import { ZodError } from 'zod';
 import { DatabaseUnavailableError } from './db';
@@ -8,6 +8,11 @@ export function failure(error: unknown, context: LogContext = {}) {
   const status = error instanceof DatabaseUnavailableError ? 503 : error instanceof DomainError ? error.status : error instanceof ZodError ? 400 : (error as { code?: number })?.code === 11000 ? 409 : 500;
   const code = error instanceof DatabaseUnavailableError ? error.code : error instanceof DomainError ? 'DOMAIN_REJECTED' : error instanceof ZodError ? 'VALIDATION_FAILED' : status === 409 ? 'DUPLICATE_KEY' : 'UNEXPECTED_ERROR';
   log(status >= 500 ? 'error' : 'warn', 'request.failed', { ...context, requestId: id, status, code });
+  if (error instanceof DatabaseUnavailableError && error.code === 'DB_CONFIG_INVALID') {
+    try {
+      logDatabaseConfigDiagnostic?.(error, { requestId: id, action: context.action, durationMs: context.durationMs });
+    } catch { /* Diagnostics must never alter HTTP error responses. */ }
+  }
   const response = failureResponse(error);
   response.headers.set('X-Request-Id', id);
   return response;

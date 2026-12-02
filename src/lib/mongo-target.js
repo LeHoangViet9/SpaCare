@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 const ENVIRONMENTS = new Set(['local', 'test', 'integration', 'preview', 'production']);
 
 export class MongoTargetConfigError extends Error {
-  constructor() {
+  constructor(code = 'PRE_CONNECT_CONFIG_INVALID') {
     super('MongoDB target configuration is invalid.');
     this.name = 'MongoTargetConfigError';
+    this.code = code;
   }
 }
 
@@ -31,8 +32,8 @@ export class MongoTopologyError extends Error {
   }
 }
 
-function reject() {
-  throw new MongoTargetConfigError();
+function reject(code = 'PRE_CONNECT_CONFIG_INVALID') {
+  throw new MongoTargetConfigError(code);
 }
 
 function isLoopback(hostname) {
@@ -41,14 +42,14 @@ function isLoopback(hostname) {
 }
 
 function parseAllowlist(raw) {
-  if (!raw?.trim()) reject();
+  if (!raw?.trim()) reject('PRE_CONNECT_ALLOWLIST_INVALID');
   let value;
   try {
     value = JSON.parse(raw);
   } catch {
-    reject();
+    reject('PRE_CONNECT_ALLOWLIST_INVALID');
   }
-  if (!value || Array.isArray(value) || typeof value !== 'object') reject();
+  if (!value || Array.isArray(value) || typeof value !== 'object') reject('PRE_CONNECT_ALLOWLIST_INVALID');
 
   const result = new Map();
   for (const [environment, entry] of Object.entries(value)) {
@@ -58,25 +59,25 @@ function parseAllowlist(raw) {
       || !/^[a-z][a-z0-9_-]{2,62}$/.test(entry.database)
       || !Array.isArray(entry.hosts)
       || entry.hosts.length === 0
-      || !entry.hosts.every(host => typeof host === 'string' && host.length > 0)) reject();
+      || !entry.hosts.every(host => typeof host === 'string' && host.length > 0)) reject('PRE_CONNECT_ALLOWLIST_INVALID');
 
     const hosts = new Set();
     for (const host of entry.hosts) {
-      if (host !== host.trim() || /[*\/@?#\s]/.test(host)) reject();
+      if (host !== host.trim() || /[*\/@?#\s]/.test(host)) reject('PRE_CONNECT_ALLOWLIST_INVALID');
       let parsed;
       try {
         parsed = new URL(`mongodb://${host}/`);
       } catch {
-        reject();
+        reject('PRE_CONNECT_ALLOWLIST_INVALID');
       }
       if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash
-        || parsed.pathname !== '/') reject();
+        || parsed.pathname !== '/') reject('PRE_CONNECT_ALLOWLIST_INVALID');
       const hostname = parsed.hostname.toLowerCase();
-      if (hostname.endsWith('.')) reject();
-      if (['local', 'test', 'integration'].includes(environment) && !isLoopback(hostname)) reject();
-      if (['preview', 'production'].includes(environment) && isLoopback(hostname)) reject();
+      if (hostname.endsWith('.')) reject('PRE_CONNECT_ALLOWLIST_INVALID');
+      if (['local', 'test', 'integration'].includes(environment) && !isLoopback(hostname)) reject('PRE_CONNECT_ALLOWLIST_INVALID');
+      if (['preview', 'production'].includes(environment) && isLoopback(hostname)) reject('PRE_CONNECT_ALLOWLIST_INVALID');
       const normalized = parsed.port ? `${hostname}:${parsed.port}` : hostname;
-      if (hosts.has(normalized)) reject();
+      if (hosts.has(normalized)) reject('PRE_CONNECT_ALLOWLIST_INVALID');
       hosts.add(normalized);
     }
     result.set(environment, { database: entry.database, hosts });
@@ -85,28 +86,28 @@ function parseAllowlist(raw) {
 }
 
 function parseProductionHostnames(raw) {
-  if (!raw?.trim()) reject();
+  if (!raw?.trim()) reject('PRE_CONNECT_PRODUCTION_HOSTS_INVALID');
   let value;
   try {
     value = JSON.parse(raw);
   } catch {
-    reject();
+    reject('PRE_CONNECT_PRODUCTION_HOSTS_INVALID');
   }
-  if (!Array.isArray(value) || value.length === 0) reject();
+  if (!Array.isArray(value) || value.length === 0) reject('PRE_CONNECT_PRODUCTION_HOSTS_INVALID');
 
   const hostnames = new Set();
   for (const host of value) {
-    if (typeof host !== 'string' || !host || host !== host.trim() || /[*\/@?#:\s]/.test(host)) reject();
+    if (typeof host !== 'string' || !host || host !== host.trim() || /[*\/@?#:\s]/.test(host)) reject('PRE_CONNECT_PRODUCTION_HOSTS_INVALID');
     let parsed;
     try {
       parsed = new URL(`mongodb://${host}/`);
     } catch {
-      reject();
+      reject('PRE_CONNECT_PRODUCTION_HOSTS_INVALID');
     }
     if (!parsed.hostname || parsed.port || parsed.username || parsed.password || parsed.search || parsed.hash
-      || parsed.pathname !== '/' || parsed.hostname.endsWith('.') || isLoopback(parsed.hostname)) reject();
+      || parsed.pathname !== '/' || parsed.hostname.endsWith('.') || isLoopback(parsed.hostname)) reject('PRE_CONNECT_PRODUCTION_HOSTS_INVALID');
     const hostname = parsed.hostname.toLowerCase();
-    if (hostnames.has(hostname)) reject();
+    if (hostnames.has(hostname)) reject('PRE_CONNECT_PRODUCTION_HOSTS_INVALID');
     hostnames.add(hostname);
   }
   return hostnames;
@@ -114,16 +115,16 @@ function parseProductionHostnames(raw) {
 
 function validateVercelEnvironment(env, targetEnvironment) {
   const vercelEnvironment = env.VERCEL_ENV;
-  if (env.VERCEL && !vercelEnvironment) reject();
-  if (vercelEnvironment === 'preview' && targetEnvironment !== 'preview') reject();
-  if (vercelEnvironment === 'production' && targetEnvironment !== 'production') reject();
-  if (vercelEnvironment === 'development' && targetEnvironment !== 'local') reject();
-  if (vercelEnvironment && !['preview', 'production', 'development'].includes(vercelEnvironment)) reject();
+  if (env.VERCEL && !vercelEnvironment) reject('PRE_CONNECT_VERCEL_ENV_INVALID');
+  if (vercelEnvironment === 'preview' && targetEnvironment !== 'preview') reject('PRE_CONNECT_VERCEL_ENV_INVALID');
+  if (vercelEnvironment === 'production' && targetEnvironment !== 'production') reject('PRE_CONNECT_VERCEL_ENV_INVALID');
+  if (vercelEnvironment === 'development' && targetEnvironment !== 'local') reject('PRE_CONNECT_VERCEL_ENV_INVALID');
+  if (vercelEnvironment && !['preview', 'production', 'development'].includes(vercelEnvironment)) reject('PRE_CONNECT_VERCEL_ENV_INVALID');
 }
 
 export function resolveMongoTarget(env, rawUri = env.MONGODB_URI) {
   const environment = env.SPACARE_ENV;
-  if (!ENVIRONMENTS.has(environment)) reject();
+  if (!ENVIRONMENTS.has(environment)) reject('PRE_CONNECT_SPACARE_ENV_INVALID');
   validateVercelEnvironment(env, environment);
 
   const productionHostnames = environment === 'preview' || env.SPACARE_MONGODB_PRODUCTION_HOSTS?.trim()
@@ -132,58 +133,59 @@ export function resolveMongoTarget(env, rawUri = env.MONGODB_URI) {
   const allowlist = parseAllowlist(env.SPACARE_MONGODB_ALLOWED_HOSTS);
   const target = allowlist.get(environment);
   const expectedDatabase = env.SPACARE_TARGET_DATABASE;
-  if (!target || !expectedDatabase || target.database !== expectedDatabase) reject();
+  if (!target) reject('PRE_CONNECT_ALLOWLIST_TARGET_MISSING');
+  if (!expectedDatabase || target.database !== expectedDatabase) reject('PRE_CONNECT_DATABASE_MISMATCH');
 
   if (environment === 'preview') {
     const production = allowlist.get('production');
     if (!production || (production.database === target.database
-      && [...target.hosts].some(host => production.hosts.has(host)))) reject();
+      && [...target.hosts].some(host => production.hosts.has(host)))) reject('PRE_CONNECT_PRODUCTION_ALLOWLIST_INVALID');
   }
   if (environment === 'production') {
     const preview = allowlist.get('preview');
     if (preview && preview.database === target.database
-      && [...target.hosts].some(host => preview.hosts.has(host))) reject();
+      && [...target.hosts].some(host => preview.hosts.has(host))) reject('PRE_CONNECT_PRODUCTION_ALLOWLIST_INVALID');
   }
   const productionHosts = new Set(productionHostnames);
   if (environment !== 'production') {
     for (const host of allowlist.get('production')?.hosts || []) productionHosts.add(host);
   }
 
-  if (typeof rawUri !== 'string' || !rawUri.trim()) reject();
+  if (typeof rawUri !== 'string' || !rawUri.trim()) reject('PRE_CONNECT_URI_INVALID');
   let uri;
   try {
     uri = new URL(rawUri);
   } catch {
-    reject();
+    reject('PRE_CONNECT_URI_INVALID');
   }
-  if (!['mongodb:', 'mongodb+srv:'].includes(uri.protocol) || uri.searchParams.has('dbName')) reject();
+  if (!['mongodb:', 'mongodb+srv:'].includes(uri.protocol) || uri.searchParams.has('dbName')) reject('PRE_CONNECT_URI_INVALID');
 
   let database;
   try {
     database = decodeURIComponent(uri.pathname.slice(1));
   } catch {
-    reject();
+    reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
   }
-  if (!database || uri.pathname !== `/${database}` || database !== target.database) reject();
+  if (!database || uri.pathname !== `/${database}` || database !== target.database) reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
 
   const uriReplicaSet = uri.searchParams.get('replicaSet')?.trim() || '';
   const envReplicaSet = env.SPACARE_MONGODB_REPLICA_SET?.trim() || '';
-  if (uri.searchParams.has('replicaSet') && !uriReplicaSet) reject();
-  if (envReplicaSet && uriReplicaSet && envReplicaSet !== uriReplicaSet) reject();
+  if (uri.searchParams.has('replicaSet') && !uriReplicaSet) reject('PRE_CONNECT_REPLICA_SET_CONFIG_MISMATCH');
+  if (envReplicaSet && uriReplicaSet && envReplicaSet !== uriReplicaSet) reject('PRE_CONNECT_REPLICA_SET_CONFIG_MISMATCH');
   const replicaSet = envReplicaSet || uriReplicaSet || undefined;
 
   const hostname = uri.hostname.toLowerCase();
-  if (!hostname || hostname.endsWith('.')) reject();
-  if (productionHostnames.has(hostname)) reject();
+  if (!hostname || hostname.endsWith('.')) reject('PRE_CONNECT_URI_INVALID');
+  if (productionHostnames.has(hostname)) reject('PRE_CONNECT_URI_HOST_PRODUCTION_REJECTED');
   if (uri.protocol === 'mongodb+srv:') {
-    if (uri.port || !target.hosts.has(hostname)) reject();
-    if ([...target.hosts].some(host => host.startsWith(`${hostname}:`))) reject();
+    if (uri.port || !target.hosts.has(hostname)) reject('PRE_CONNECT_URI_HOST_NOT_ALLOWED');
+    if ([...target.hosts].some(host => host.startsWith(`${hostname}:`))) reject('PRE_CONNECT_URI_HOST_NOT_ALLOWED');
   } else {
     const port = uri.port || '27017';
-    if (!target.hosts.has(`${hostname}:${port}`)) reject();
+    if (!target.hosts.has(`${hostname}:${port}`)) reject('PRE_CONNECT_URI_HOST_NOT_ALLOWED');
   }
-  if (['local', 'test', 'integration'].includes(environment) && !isLoopback(hostname)) reject();
-  if (['preview', 'production'].includes(environment) && isLoopback(hostname)) reject();
+  if (['local', 'test', 'integration'].includes(environment) && !isLoopback(hostname)) reject('PRE_CONNECT_URI_HOST_NOT_ALLOWED');
+  if (['preview', 'production'].includes(environment) && isLoopback(hostname)) reject('PRE_CONNECT_URI_HOST_NOT_ALLOWED');
 
   return {
     environment,
@@ -201,10 +203,10 @@ export function resolveMongoTarget(env, rawUri = env.MONGODB_URI) {
 }
 
 export function assertConnectedMongoTarget(connection, target) {
-  if (connection?.db?.databaseName !== target.database) reject();
+  if (connection?.db?.databaseName !== target.database) reject('CONNECTED_TARGET_MISMATCH');
   if (target.protocol === 'mongodb:'
     && (connection.host?.toLowerCase() !== target.hostname
-      || String(connection.port || '27017') !== target.port)) reject();
+      || String(connection.port || '27017') !== target.port)) reject('CONNECTED_TARGET_MISMATCH');
 }
 
 function parseTopologyMember(rawMember) {
