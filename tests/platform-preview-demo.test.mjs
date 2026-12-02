@@ -48,14 +48,42 @@ test('Preview environment guard requires exact flags, pinned staging host and da
   ]) {
     assert.throws(() => demo.assertPreviewDemoEnvironment({ ...env, [key]: value }), /Blocked/);
   }
-  assert.doesNotThrow(() => demo.assertConnectedPreviewDatabase({
-    host: 'ac-spacare-staging-shard-00-00.vufhaa2.mongodb.net',
-    db: { databaseName: 'spacare_preview' },
-  }));
-  assert.throws(() => demo.assertConnectedPreviewDatabase({
-    host: 'localhost',
-    db: { databaseName: 'spacare_preview' },
-  }), /connected database identity/);
+  for (const host of [
+    'spacare-staging.vufhaa2.mongodb.net',
+    'SPACARE-STAGING.VUFHAA2.MONGODB.NET',
+    'ac-spacare-staging-shard-00-00.vufhaa2.mongodb.net',
+    'AC-SPACARE-STAGING-SHARD-00-01.VUFHAA2.MONGODB.NET',
+    'spacare-staging-shard-00-00.vufhaa2.mongodb.net',
+    'shard-00-00.spacare-staging.vufhaa2.mongodb.net',
+  ]) {
+    assert.doesNotThrow(() => demo.assertConnectedPreviewDatabase({
+      host,
+      db: { databaseName: 'spacare_preview' },
+    }));
+  }
+
+  for (const connection of [
+    { host: 'other.mongodb.net', db: { databaseName: 'spacare_preview' } },
+    { host: 'other.vufhaa2.mongodb.net', db: { databaseName: 'spacare_preview' } },
+    { host: 'ac-other-shard-00-00.vufhaa2.mongodb.net', db: { databaseName: 'spacare_preview' } },
+    { host: 'evil-spacare-staging-shard-00-00.vufhaa2.mongodb.net', db: { databaseName: 'spacare_preview' } },
+    { host: 'attacker-spacare-staging.vufhaa2.mongodb.net', db: { databaseName: 'spacare_preview' } },
+    { host: 'spacare-staging.vufhaa2.mongodb.net.attacker.example', db: { databaseName: 'spacare_preview' } },
+    { host: 'ac-spacare-staging-shard-00-00.vufhaa2.mongodb.net.attacker.example', db: { databaseName: 'spacare_preview' } },
+    { host: 'localhost', db: { databaseName: 'spacare_preview' } },
+    { host: '', db: { databaseName: 'spacare_preview' } },
+    { host: '   ', db: { databaseName: 'spacare_preview' } },
+    { host: undefined, db: { databaseName: 'spacare_preview' } },
+    { host: 'spacare-staging.vufhaa2.mongodb.net.', db: { databaseName: 'spacare_preview' } },
+    { host: 'spacare-staging.vufhaa2.mongodb.net:27017', db: { databaseName: 'spacare_preview' } },
+    { host: 'spacare-staging.vufhaa2.mongodb.net', db: { databaseName: 'spacare_live' } },
+    { host: 'ac-spacare-staging-shard-00-00.vufhaa2.mongodb.net', db: { databaseName: 'spacare_test' } },
+  ]) {
+    assert.throws(
+      () => demo.assertConnectedPreviewDatabase(connection),
+      /connected database identity/
+    );
+  }
 });
 
 test('demo spa validation requires private reserved namespace and active state for seeding', () => {

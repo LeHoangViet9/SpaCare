@@ -138,14 +138,34 @@ export function assertPreviewDemoEnvironment(env: NodeJS.ProcessEnv) {
   }
 }
 
+const [PREVIEW_DEMO_CLUSTER, ...PREVIEW_DEMO_DOMAIN_PARTS] = PREVIEW_DEMO_HOST.split('.');
+const PREVIEW_DEMO_DOMAIN_SUFFIX = PREVIEW_DEMO_DOMAIN_PARTS.join('.');
+const dnsLabelPattern = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const previewStagingSubdomainPattern = new RegExp(
+  `^(?:${dnsLabelPattern}\\.)+${escapeRegExp(PREVIEW_DEMO_HOST)}$`
+);
+const previewStagingShardPattern = new RegExp(
+  `^(?:ac-)?${escapeRegExp(PREVIEW_DEMO_CLUSTER)}-shard-\\d{2}-\\d{2}\\.${escapeRegExp(PREVIEW_DEMO_DOMAIN_SUFFIX)}$`
+);
+
+function isApprovedPreviewHost(rawHost: string | undefined): boolean {
+  const host = typeof rawHost === 'string' ? rawHost.trim().toLowerCase() : '';
+  if (!host) return false;
+  return (
+    host === PREVIEW_DEMO_HOST ||
+    previewStagingSubdomainPattern.test(host) ||
+    previewStagingShardPattern.test(host)
+  );
+}
+
 export function assertConnectedPreviewDatabase(connection: {
   host?: string;
   db?: { databaseName?: string };
 }) {
-  const host = connection.host?.toLowerCase() || '';
   if (
     connection.db?.databaseName !== PREVIEW_DEMO_DATABASE ||
-    (!host.endsWith('.mongodb.net') && host !== PREVIEW_DEMO_HOST)
+    !isApprovedPreviewHost(connection.host)
   ) {
     throw new PreviewDemoSafetyError('Blocked: connected database identity does not match the approved Preview target.');
   }
