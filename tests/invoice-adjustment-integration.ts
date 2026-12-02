@@ -60,7 +60,10 @@ export async function invoiceAdjustmentIntegration(extraSpaIds:mongoose.Types.Ob
    assert.equal(JSON.stringify((await Invoice.findById(bill._id))!.toObject()),before);assert.equal(await InvoiceAdjustment.countDocuments({...scope,invoiceId:bill._id}),0);assert.equal(await Idempotency.countDocuments({...scope,key:failedKey}),0);first=false;
   }
   const result=await call('applyInvoiceAdjustment',payload,key);assert.deepEqual(await call('applyInvoiceAdjustment',payload,key),result);
-  assert.equal(JSON.stringify(await model.find({...scope,invoiceId:bill._id,sourceType:{$ne:'INVOICE_ADJUSTMENT'}}).lean()),originalRows);
+  const datedRows=await model.find({...scope,invoiceId:bill._id,sourceType:{$ne:'INVOICE_ADJUSTMENT'}}).lean();
+  const withoutPeriod=(rows:any[])=>rows.map(({earnedAt,updatedAt,...row})=>JSON.parse(JSON.stringify(row)));
+  assert.deepEqual(withoutPeriod(datedRows),withoutPeriod(JSON.parse(originalRows)));
+  assert.ok(datedRows.every(row=>spaDay(row.earnedAt).slice(0,7)===input.issuedOn.slice(0,7)));
   assert.deepEqual(snapshot([(await Payment.findById(payment._id))!.toObject(),(await CashEntry.findById(receipt._id))!.toObject()]),sources);
   const updated=(await Invoice.findById(bill._id))!;
   assert.deepEqual(snapshot({description:updated.description,serviceItems:updated.serviceItems,packageItems:updated.packageItems,treatmentSessions:updated.treatmentSessions,performedBy:updated.performedBy,saleParticipants:updated.saleParticipants,sellerId:updated.sellerId}),protectedBefore);
@@ -86,7 +89,12 @@ export async function invoiceAdjustmentIntegration(extraSpaIds:mongoose.Types.Ob
   assert.equal(await InvoiceAdjustment.countDocuments({...scope,invoiceId:bill._id,mode:'REFUND'}),1);
  }
  assert.deepEqual(snapshot([(await Payroll.findById(payroll._id))!.toObject(),(await Payroll.findById(otherPayroll._id))!.toObject()]),payrollSnapshot);
- assert.ok((await InvoiceLineCommission.find({...scope,sourceType:'INVOICE_ADJUSTMENT'})).every(row=>row.amount<0&&spaDay(row.earnedAt).slice(0,7)>currentMonth));
+ for(const row of await InvoiceLineCommission.find({...scope,sourceType:'INVOICE_ADJUSTMENT'})) {
+  assert.ok(row.amount<0);
+  const sourceInvoice=(await Invoice.findById(row.invoiceId))!;
+  const businessMonth=spaDay(sourceInvoice.createdAt).slice(0,7);
+  assert.equal(spaDay(row.earnedAt).slice(0,7),businessMonth);
+ }
  await t.test('gift price stays zero and paid child sources cannot be erased by parent void',async()=>{
   const template=await call('packageTemplate',{name:'Gift safety '+randomUUID(),serviceId:String(service._id),totalSessions:5,price:200000});
   const sold=await call('sellPackage',{customerId:String(customer._id),templateId:template.id,dueDate:spaDay(),promotion:'Gift safety',gifts:[{serviceId:String(service._id)}]});

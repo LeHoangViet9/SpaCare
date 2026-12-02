@@ -132,8 +132,12 @@ export async function invoiceReplacementIntegration(extraSpaIds:mongoose.Types.O
   const foreign=await User.create({spaId:foreignSpa._id,name:'Synthetic foreign owner',email:randomUUID()+'@example.test',passwordHash:'synthetic-test-only',role:'OWNER',active:true});
   await assert.rejects(call('replacePackageAdvisor',{...input(y.invoice),newStaffId:String(foreign._id)}),e=>(e as any).status===404);
   await assert.rejects(operate({...actor,id:String(foreign._id),spaId:String(foreignSpa._id)},'replacePackageAdvisor',input(y.invoice),randomUUID()),e=>(e as any).status===404);
+  const z=await fixture();
   const closedPeriod=await Payroll.create({...scope,staffId:next._id,month:spaDay().slice(0,7),baseSalary:0,total:0,commissionTotal:0,status:'APPROVED'});
-  await assert.rejects(call('replacePackageAdvisor',input(y.invoice)),/Kỳ lương/);closedPeriod.status='DRAFT';await closedPeriod.save();
+  const closedPeriodBefore=closedPeriod.toObject();
+  await call('replacePackageAdvisor',input(z.invoice));
+  assert.deepEqual((await Payroll.findById(closedPeriod._id))!.toObject(),closedPeriodBefore);
+  closedPeriod.status='DRAFT';await closedPeriod.save();
   await Day.create({...scope,day:spaDay(),opening:0,status:'CLOSED'});await assert.rejects(call('replacePackageAdvisor',input(y.invoice)),/đã chốt/);await Day.deleteOne({...scope,day:spaDay()});
   // Fail after ledger/projection writes: the enclosing MongoDB transaction must roll back.
   const originalCreate=Audit.create;
@@ -191,6 +195,10 @@ export async function invoiceReplacementP2Integration(extraSpaIds:mongoose.Types
     };
     await call('payment',{invoiceId:sale.invoiceId,amount:1750000,method:'BANK_TRANSFER',receivedConfirmation:true,transferReference:'Synthetic bank evidence'});
   } finally {SharedSaleCommission.create=originalCreate;}
+  // Legacy sources can have distinct within-month timestamps even though new
+  // sales now share the invoice's business date. Replacement must retain each.
+  const sourceRows=await SharedSaleCommission.find({...scope,invoiceId:sale.invoiceId}).lean();
+  await SharedSaleCommission.updateOne({_id:sourceRows[1]._id},{$set:{earnedAt:new Date(+sourceRows[1].earnedAt+5)}});
   const originalRows=await SharedSaleCommission.find({...scope,invoiceId:sale.invoiceId}).lean();
   assert.equal(originalRows.length,2);assert.notEqual(originalRows[0].earnedAt.getTime(),originalRows[1].earnedAt.getTime());
   const payment=(await Payment.findOne({...scope,invoiceId:sale.invoiceId}))!;

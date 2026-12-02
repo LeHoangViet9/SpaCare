@@ -1,5 +1,9 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Hóa đơn nhập trễ và lương dự kiến — 01/12/2026
+
+CONFIRMED theo yêu cầu mới nhất: ngày nghiệp vụ hóa đơn quyết định tháng doanh thu và hoa hồng gắn hóa đơn; nhập/thu ngày 01/12 cho hóa đơn 01/11 vẫn tính vào tháng 11 khi kỳ chưa chốt. Dòng tiền giữ ngày thực thu; không chuyển Payment/CashEntry, tồn kho hoặc lịch sử thực hiện chỉ để chuyển kỳ. DRAFT tự tính lại trong transaction khi tạo/sửa/thay thế/vô hiệu hóa, chuyển ngày phải cập nhật cả kỳ cũ/mới và đúng người hưởng. GET hiển thị dự kiến mới kể cả chưa lập payroll, không cần bấm cập nhật để làm mới; APPROVED/PAID bất biến. Yêu cầu này thay mô tả cũ dùng thời điểm ghi ledger/thực hiện làm kỳ hoa hồng hóa đơn và giữ ledger nguyên kỳ khi sửa ngày. Không thay quỹ sản phẩm 5%, phân bổ tỷ trọng/làm tròn hoặc quy tắc hai KTV. Chi tiết và giới hạn tại [INVOICE_BUSINESS_DATE.md](INVOICE_BUSINESS_DATE.md).
+
 ## Quản trị và nhập dữ liệu nền tảng — 01/12/2026
 
 CONFIRMED theo yêu cầu người dùng: quản trị nền tảng có tổng quan thực, danh sách tìm/lọc/phân trang, chi tiết spa và nhập Excel theo tenant được chọn, xem trước rồi xác nhận. Giữ route đăng nhập và quyền hiện hữu; không tự tạo dữ liệu demo hay nhập lịch sử tài chính. Phạm vi triển khai tạo mới khách hàng/dịch vụ/sản phẩm; chưa nhập nhân viên do model gắn tài khoản đăng nhập. Giới hạn kỹ thuật, chống trùng và không hỗ trợ cập nhật/rollback được ghi rõ là PROPOSED trong [luồng nhập](PLATFORM_DATA_IMPORT.md).

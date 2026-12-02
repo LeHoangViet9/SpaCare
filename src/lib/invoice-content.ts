@@ -23,7 +23,8 @@ export async function invoiceContentContext(spaId:string,invoice:any,session?:Cl
   const movements=await rows(StockMovement,{$or:[{invoiceId:invoice._id},{checkoutInvoiceId:invoice._id}]});
   const ledgers:any[]=[];for(const model of ledgerModels)ledgers.push(...await rows(model,{invoiceId:invoice._id,cancelledAt:{$exists:false}}));
   const ids=ledgers.map(r=>r._id);
-  const payrolls=ids.length?await rows(Payroll,{status:{$in:['DRAFT','APPROVED','PAID']},$or:[...['commissionIds','invoiceLineCommissionIds','saleCommissionIds','sharedSaleCommissionIds'].map(field=>({[field]:{$in:ids}})),...ledgers.filter(l=>l.earnedAt).map(l=>({staffId:l.staffId,month:spaDay(new Date(l.earnedAt)).slice(0,7)}))]}):[];
+  const ledgerPayrollIds=ledgers.map(l=>l.payrollId).filter(Boolean);
+  const payrolls=ids.length?await rows(Payroll,{status:{$in:['DRAFT','APPROVED','PAID']},$or:[...(ledgerPayrollIds.length?[{_id:{$in:ledgerPayrollIds}}]:[]),...['commissionIds','invoiceLineCommissionIds','saleCommissionIds','sharedSaleCommissionIds'].map(field=>({[field]:{$in:ids}}))]}):[];
   const finalizedPayroll=payrolls.some(p=>p.status==='APPROVED'||p.status==='PAID')||ledgers.some(l=>l.payrollId&&!payrolls.some(p=>sid(p._id)===sid(l.payrollId)&&p.status==='DRAFT'));
   const settled=ledgers.some(r=>r.payrollId)||finalizedPayroll;
   const financialHistory=payments.length+allocations.length+cardUses.length>0||!!invoice.refunded||!!invoice.adjustmentCredit;

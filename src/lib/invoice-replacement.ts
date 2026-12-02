@@ -85,8 +85,6 @@ export async function replacePackageAdvisor(actor:Actor, d:ReplacementInput, ses
   })).values());
   const days=new Set([spaDay(invoice.createdAt),...changes.map(change=>spaDay(change.earnedAt)),spaDay()]);
   for(const day of days) ensure(!await Day.exists({...scope,day,status:'CLOSED'}).session(session),'Ngày '+day+' đã chốt. Cần mở lại trước khi thay thế.',409);
-  ensure(!periods.length || !await Payroll.exists({...scope,$or:periods,status:{$in:['APPROVED','PAID']}}).session(session),
-    'Kỳ lương người tư vấn đã chốt; chưa hỗ trợ điều chỉnh kỳ đã chốt.',409);
   const uses=await TreatmentUse.find({...scope,treatmentId:{$in:treatments.map(t=>t._id)}}).select('_id checkoutInvoiceId appointmentId').session(session).lean();
   const preview={id:String(invoice._id),invoiceId:String(invoice._id),expectedUpdatedAt:d.expectedUpdatedAt,expectedDocumentId:d.expectedDocumentId,
     currentCode:invoiceCode(invoice),...p,payment:{id:String(payment._id),receiptId:String(receipt._id),amount:payment.amount,method:receipt.method},

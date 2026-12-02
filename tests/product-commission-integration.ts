@@ -90,14 +90,14 @@ export async function productCommissionIntegration(extraSpaIds:mongoose.Types.Ob
   const singleRows=await SaleCommission.find({spaId,invoiceId:lateSingle.invoiceId,category:'PACKAGE_SALE'}).lean();
   assert.equal(singleRows.reduce((n,r)=>n+r.amount,0),25);
   assert.equal(singleRows.length,2);
-  assert.ok(singleRows.every(r=>spaDay(r.earnedAt).slice(0,7)>month));
+  assert.ok(singleRows.every(r=>spaDay(r.earnedAt).slice(0,7)===month));
   const latePackage=await call('sellPackage',{customerId,templateId:String(template._id),participantIds:[seller.id,actor.id]});
   await call('payment',{invoiceId:latePackage.invoiceId,...pay(600)});
   await call('refundPackage',{invoiceId:latePackage.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic settled-period package refund'});
   const {SharedSaleCommission}=await import('../src/lib/models');
   const lateRows=await SharedSaleCommission.find({spaId,invoiceId:latePackage.invoiceId}).lean();
   assert.equal(lateRows.reduce((n,r)=>n+r.amount,0),25);
-  assert.ok(lateRows.filter(r=>String(r.staffId)===seller.id).every(r=>spaDay(r.earnedAt).slice(0,7)>month));
+  assert.ok(lateRows.filter(r=>String(r.staffId)===seller.id).every(r=>spaDay(r.earnedAt).slice(0,7)===month));
   assert.equal(JSON.stringify(await Payroll.findOne({spaId,_id:draft.id}).lean()),locked);
   // Explicit release acceptance: 50,000 VND, selected seller != invoice creator,
   // one receipt/ledger on retry, and exactly one contribution to reports/payroll.

@@ -3,7 +3,8 @@ import {Payroll, SaleCommission} from './models';
 import {productCommissionTarget, productCommissionShares} from './product-commission-rules';
 import {createHash} from 'node:crypto';
 import {ensure} from './rules';
-import {openCommissionEarnedAt} from './commission-period';
+import {openAdjustedCommissionEarnedAt} from './commission-period';
+import {invoiceCommissionDate} from './commission-business-date';
 
 // Preserve the existing unique source index without changing operational indexes.
 export function productCommissionSourceId(sourceType:string, sourceId:string, staffId:string) {
@@ -29,7 +30,7 @@ export async function syncProductCommission(spaId:string,invoice:any,sourceType:
       await SaleCommission.create([{spaId,staffId:share.staffId,staffName:share.staffName,invoiceId:invoice._id,customerId:invoice.customerId,
         category:'PRODUCT_SALE',productItems:share.products,productReceived:share.received,rate:5,sourceType:source,sourceId:derivedId,
         ...(sourceType==='PAYMENT'?{paymentId:sourceId}:{}),amount:delta,
-        earnedAt:await openCommissionEarnedAt(spaId,share.staffId,session)}],{session});
+        earnedAt:await openAdjustedCommissionEarnedAt(spaId,share.staffId,{saleCommission:existing.filter(row=>String(row.staffId)===share.staffId)},session,invoiceCommissionDate(invoice))}],{session});
       await Payroll.updateMany({spaId,staffId:share.staffId,status:'DRAFT'},{$set:{needsRecalculation:true}},{session});
     }
     invoice.productCommissionAccrued=computed.target;
@@ -43,7 +44,8 @@ export async function syncProductCommission(spaId:string,invoice:any,sourceType:
   const {target,received,products}=productCommissionTarget(invoice);
   const delta=target-(invoice.productCommissionAccrued||0);
   if (delta) {
-    const earnedAt=await openCommissionEarnedAt(spaId,invoice.productSellerId,session);
+    const prior=(invoice.productCommissionAccrued||0)?await SaleCommission.find({...scope,invoiceId:invoice._id,staffId:invoice.productSellerId,category:'PRODUCT_SALE',cancelledAt:{$exists:false}}).session(session):[];
+    const earnedAt=await openAdjustedCommissionEarnedAt(spaId,invoice.productSellerId,{saleCommission:prior},session,invoiceCommissionDate(invoice));
     await SaleCommission.create([{...scope,staffId:invoice.productSellerId,staffName:invoice.productSellerName,
       invoiceId:invoice._id,customerId:invoice.customerId,category:'PRODUCT_SALE',productItems:products,
       productReceived:received,rate:5,sourceType:source,sourceId,amount:delta,

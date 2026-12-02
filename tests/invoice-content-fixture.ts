@@ -170,6 +170,15 @@ const payroll=add(Payroll,{staffId:tech,status:'PAID',month:spaDay().slice(0,7),
 const payrollSnapshot=clone(payroll),lockedFields=(await context(locked)).client.serviceItems;
 assert.equal((await context(locked)).locks.services[0].correctionOnly,false);
 await assert.rejects(revise(locked,{serviceItems:[{...lockedFields[0],performerId:owner}]}),(e:any)=>e.status===409);assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
+// A status-only PAID payroll in the same month without this invoice's ledger must not lock service/performer corrections.
+const unlockedInSameMonth=unpaid(),unlockedLine=current(unlockedInSameMonth).serviceItems[0];current(unlockedInSameMonth).performedAt=new Date().toISOString();
+add(InvoiceLineCommission,{invoiceId:unlockedInSameMonth._id,lineId:unlockedLine.lineId,staffId:tech,staffName:'Tech',serviceId:service,amount:10000,customerId:customer,earnedAt:new Date().toISOString(),sourceType:'INVOICE_LINE',sourceId:unlockedLine.lineId});
+assert.equal((await context(unlockedInSameMonth)).locks.services[0].correctionOnly,true);
+const unlockedFields=(await context(unlockedInSameMonth)).client.serviceItems;unlockedFields[0].performerId=tech2;
+req=await revise(unlockedInSameMonth,{serviceItems:unlockedFields});
+await call('applyInvoiceAdjustment',req.data,req.key);
+assert.equal(current(unlockedInSameMonth).serviceItems[0].performerId,tech2);
+assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
 const allocated=unpaid();add(Payment,{invoiceId:allocated._id,lineAllocations:[{lineId:current(allocated).serviceItems[0].lineId,amount:1}],reversed:true});
 await assert.rejects(revise(allocated,{serviceItems:[]}),(e:any)=>e.status===409);
 // Stock corrections append compensations; audit failure rolls invoice, stock, movement and rights back.

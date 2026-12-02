@@ -4,7 +4,8 @@ import { orderedPerformerIds, performerList } from './invoice-people';
 import { assertSpaActive } from './tenant-state';
 import { syncProductCommission } from './product-commission';
 import { productCommissionTarget } from './product-commission-rules';
-import { openCommissionEarnedAt } from './commission-period';
+import { openAdjustedCommissionEarnedAt, openCommissionEarnedAt } from './commission-period';
+import { invoiceCommissionDate, moveInvoiceCommissionPeriod } from './commission-business-date';
 import {optionalInvoiceDeadline} from './invoice-deadline';
 import { invoiceDiscount } from './invoice-discount';
 import { ensureGroupedPackageIndex } from './package-invoice-indexes';
@@ -96,7 +97,7 @@ const discountInput=z.object({type:z.enum(['AMOUNT','PERCENT']),value:z.number()
 const invoiceCreationActions=new Set(['invoice','serviceInvoice','sellPackage','sellProduct','productInvoice','checkout']);
 const commissionMutationActions = new Set(['invoice','serviceInvoice','sellPackage','sellProduct','productInvoice','checkout',
   'payment','splitPayment','allocate','reverseAllocation','reverseCash','refundPackage','applyInvoiceAdjustment',
-  'replacePackageAdvisor','deleteInvoice','cancelInvoice','updateInvoice','completeInvoiceService',
+  'replacePackageAdvisor','deleteInvoice','cancelInvoice','updateInvoice','correctInvoiceDate','completeInvoiceService',
   'completeAppointment','completeTreatmentAppointment','use']);
 
 const schemas = {
@@ -310,7 +311,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const counter = await Control.findOneAndUpdate(scope, { $inc: { invoiceSequence: 1 } }, { session, returnDocument: 'after' });
           ensure(counter, 'Spa chưa sẵn sàng cấp mã hóa đơn.', 503);
           if(data.issuedOn) {dayBounds(data.issuedOn);ensure(data.issuedOn <= spaDay(),'Không nhập hóa đơn ngày tương lai.');}
-          values = { ...(values.total === 0 && values.paid === 0 ? {status:'PAID'} : {}), ...values, code: sequenceInvoiceCode(counter.invoiceSequence), recordedAt:new Date(), ...(data.issuedOn ? {createdAt:new Date(data.issuedOn+'T12:00:00+07:00')} : {}) };
+          values = { ...(values.total === 0 && values.paid === 0 ? {status:'PAID'} : {}), ...values, code: sequenceInvoiceCode(counter.invoiceSequence), recordedAt:new Date(), createdAt:data.issuedOn ? new Date(data.issuedOn+'T12:00:00+07:00') : values.createdAt || new Date() };
         }
         const record = (await model.create([{ ...scope, ...(model === Invoice ? { createdBy: actor.id, creatorName: user.name } : {}), ...values }], { session }))[0];
         if (model === Invoice) createdInvoiceIds.push(String(record._id));
@@ -466,7 +467,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           }
           return use;
       };
-      const accrueCommission = async (invoice: any, staffId: string, sourceType: string, sourceId: string, earnedAt = new Date(), lineAmount?: number, line?: any) => {
+      const accrueCommission = async (invoice: any, staffId: string, sourceType: string, sourceId: string, performedAt = new Date(), lineAmount?: number, line?: any) => {
         const staff = await get(User, staffId);
         const service = invoice.serviceItems?.length ? { _id: invoice.serviceId, name: invoice.serviceItems.map((item: { name: string }) => item.name).join(' + '), commission: invoice.commission } : await get(Service, String(invoice.serviceId));
         const lineLedger = !!line;
@@ -477,10 +478,11 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         const amount = lineAmount ?? money(invoice.commission ?? service.commission ?? 0, true);
         if (!amount) return undefined;
         const lineSourceType = sourceType === 'TREATMENT_USE' ? 'TREATMENT_USE_LINE' : sourceType === 'APPOINTMENT' ? 'APPOINTMENT_LINE' : 'INVOICE_LINE';
+        const earnedAt = await openCommissionEarnedAt(actor.spaId, staffId, session, invoiceCommissionDate(invoice));
         const commission = await create(ledger, { staffId, staffName: staff.name, serviceId: line?.serviceId || service._id, serviceName: line?.name || service.name,
           customerId: invoice.customerId, invoiceId: invoice._id, ...(lineLedger ? {lineId:line.lineId,category:'SERVICE'} : {}), sourceType: lineLedger ? lineSourceType : sourceType, sourceId, amount, earnedAt });
         if (!lineLedger) {
-          invoice.performedBy = staffId; invoice.performedAt = earnedAt;
+          invoice.performedBy = staffId; invoice.performedAt = performedAt;
           await invoice.save({ session });
         }
         return commission;
@@ -497,12 +499,16 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         if (shared) {
           const participants = invoice.saleParticipants || [];
           ensure(participants.length > 1, 'Hóa đơn thiếu danh sách chia hoa hồng.');
+          const priorShared = accrued ? await SharedSaleCommission.find({...scope,invoiceId:invoice._id,cancelledAt:{$exists:false}}).session(session) : [];
           for (const share of sharedCommissionDeltas(total, accrued, participants.map((p:any)=>String(p.staffId)))) {
             if (!share.amount) continue;
             const person = participants.find((p:any)=>String(p.staffId)===share.staffId);
-            await create(SharedSaleCommission,{staffId:share.staffId,staffName:person.staffName,serviceId:invoice.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,shareCount:participants.length,amount:share.amount,earnedAt:await openCommissionEarnedAt(actor.spaId,share.staffId,session)});
+            await create(SharedSaleCommission,{staffId:share.staffId,staffName:person.staffName,serviceId:invoice.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,shareCount:participants.length,amount:share.amount,earnedAt:await openAdjustedCommissionEarnedAt(actor.spaId,share.staffId,{sharedSaleCommission:priorShared.filter((r:any)=>String(r.staffId)===share.staffId)},session,invoiceCommissionDate(invoice))});
           }
-        } else if (delta) await create(SaleCommission,{staffId:invoice.sellerId,staffName:invoice.sellerName,serviceId:invoice.serviceId || invoice.packageItems?.[0]?.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,amount:delta,earnedAt:await openCommissionEarnedAt(actor.spaId,invoice.sellerId,session)});
+        } else if (delta) {
+          const priorSale = accrued ? (await SaleCommission.find({...scope,invoiceId:invoice._id,staffId:invoice.sellerId,cancelledAt:{$exists:false}}).session(session)).filter((r:any)=>r.category!=='PRODUCT_SALE') : [];
+          await create(SaleCommission,{staffId:invoice.sellerId,staffName:invoice.sellerName,serviceId:invoice.serviceId || invoice.packageItems?.[0]?.serviceId,serviceName:invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,sourceType,sourceId,amount:delta,earnedAt:await openAdjustedCommissionEarnedAt(actor.spaId,invoice.sellerId,{saleCommission:priorSale},session,invoiceCommissionDate(invoice))});
+        }
         invoice.saleCommissionAccrued=total; await invoice.save({session});
       };
       const pendingCommissions = async (staffId: string, month: string, ownerPayrollId?: unknown) => {
@@ -768,8 +774,9 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const before={createdAt:invoice.createdAt,recordedAt:invoice.recordedAt};
           const createdAt=d.issuedOn===oldDay ? invoice.createdAt : new Date(d.issuedOn+'T12:00:00+07:00');
           const recordedAt=invoice.recordedAt || invoice.createdAt;
+          const commissionPeriods = await moveInvoiceCommissionPeriod(actor.spaId, { ...invoice.toObject(), createdAt }, invoice.createdAt, session);
           await Invoice.updateOne({...scope,_id:invoice._id},{$set:{createdAt,recordedAt,updatedAt:new Date()}},{session,timestamps:false,overwriteImmutable:true});
-          await create(Audit,{actorId:actor.id,action:op,targetId:invoice._id,details:{reason:d.reason,adjustPaymentDates:d.adjustPaymentDates,receiptChanges,before,after:{createdAt,recordedAt}}});
+          await create(Audit,{actorId:actor.id,action:op,targetId:invoice._id,details:{reason:d.reason,adjustPaymentDates:d.adjustPaymentDates,receiptChanges,commissionPeriods,before,after:{createdAt,recordedAt}}});
           return {id:String(invoice._id),invoiceId:String(invoice._id),message:d.adjustPaymentDates ? 'Đã điều chỉnh ngày hóa đơn và ngày thu tiền. Số tiền không đổi.' : 'Đã điều chỉnh ngày hóa đơn. Giữ nguyên tiền và lịch sử thực hiện.'};
         }
         case 'linkAppointmentInvoice': {
@@ -924,21 +931,18 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         case 'approvePayroll': {
           const d = schemas.approvePayroll.parse(data);
           target = await get(Payroll, d.id);
-          ensure(!target.needsRecalculation,'Hoa hồng đã thay đổi do chứng từ thay thế. Cập nhật bản nháp trước khi duyệt.',409);
           ensure((await get(User,String(target.staffId))).role === 'STAFF','Bảng lương chỉ áp dụng cho nhân viên.',403);
           financialBefore = payrollSnapshot(target);
           if (target.status !== 'DRAFT') { ensure(target.total === d.expectedTotal, 'Số tiền bảng lương đã thay đổi.', 409); break; }
           const commissions = await pendingCommissions(String(target.staffId), target.month, target._id);
-          const ids = commissions.map(c => String(c._id)).sort().join(',');
           const attendance = await attendanceFor(String(target.staffId),target.month);
           ensure(attendance.attendanceDigest === target.attendanceDigest,'Ngày nghỉ hoặc chính sách đã đổi, hoặc nháp dùng cách tính công cũ. Cập nhật nháp trước khi duyệt.',409);
           ensure(!attendance.pendingLeaves,'Còn ngày nghỉ chờ duyệt trong kỳ. Duyệt hoặc từ chối nghỉ rồi cập nhật nháp trước khi duyệt lương.',409);
-          // Legacy drafts stored line IDs in commissionIds. Comparing the complete set first
-          // keeps those drafts approvable; fillPayroll below then separates each ledger.
-          ensure(ids === [...target.commissionIds,...(target.invoiceLineCommissionIds || []),...(target.saleCommissionIds || []),...(target.sharedSaleCommissionIds || [])].map((id: any) => String(id)).sort().join(','), 'Hoa hồng đã thay đổi. Cập nhật bản nháp trước khi duyệt.', 409);
-          const latest=commissionTotals(commissions);
-          ensure(latest.serviceCommissionTotal === (target.serviceCommissionTotal ?? target.commissionTotal) && latest.saleCommissionTotal === (target.saleCommissionTotal || 0),'Số hoa hồng dịch vụ/bán hàng đã đổi. Cập nhật nháp cuối kỳ trước khi duyệt.',409);
+          // Refresh only the DRAFT's computed commission fields under Control.
+          // expectedTotal below still guards the latest value shown to the owner.
           fillPayroll(target, commissions);
+          target.needsRecalculation = false;
+          // Current source ownership is checked again when attaching each ledger.
           ensure(target.total === d.expectedTotal, 'Số tiền đã thay đổi. Kiểm tra lại bảng lương.', 409);
           const attachPayroll = async (model: mongoose.Model<any>, commissionIds: any[]) => {
             const selected = commissionIds || [];
@@ -1558,6 +1562,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           }
           target.description=d.items && d.description===target.description ? target.serviceItems.map((item:any)=>item.name).join(' + ') : d.description; target.total=d.total; if (d.dueDate !== undefined) target.dueDate=d.dueDate; target.status=invoiceState(d.total,target.paid || 0);
           await target.save({session});
+          await moveInvoiceCommissionPeriod(actor.spaId, { ...target.toObject(), createdAt: correctedDate || target.createdAt }, target.createdAt, session);
           if(correctedDate) {
             // Mongoose timestamps make createdAt immutable by default. This scoped
             // correction is part of the same owner-only audited transaction.

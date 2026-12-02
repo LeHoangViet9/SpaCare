@@ -1,5 +1,22 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PAYROLL-SNAPSHOT-PERIOD-001 — 02/12/2026
+
+CONFIRMED theo yêu cầu mới nhất (Phương án C): SpaCare hiện chưa áp dụng quy trình chốt lương hàng tháng. Hoa hồng phát sinh mới, hoa hồng điều chỉnh và hoa hồng khi đổi ngày hóa đơn luôn bám theo tháng của ngày nghiệp vụ hóa đơn (`Invoice.createdAt`), **không** tự động đẩy `earnedAt` sang tháng kế tiếp chỉ vì tồn tại bản ghi `Payroll` có `status` `APPROVED`/`PAID`.
+
+CONFIRMED: chỉ bảo vệ đúng các ledger đã thực sự được chốt trong một snapshot bảng lương hợp lệ, và không khóa toàn bộ nhân viên hoặc toàn bộ tháng chỉ dựa trên sự tồn tại của `Payroll` `APPROVED`/`PAID`:
+- **Bằng chứng snapshot thực tế** (`isSettledPayrollSnapshot`): bản ghi `Payroll` `APPROVED`/`PAID` có ít nhất một ledger ID trong `commissionIds` / `invoiceLineCommissionIds` / `saleCommissionIds` / `sharedSaleCommissionIds`, hoặc có ledger đang gắn `payrollId` trỏ về bảng lương đó, hoặc có dấu vết duyệt/chi thực tế (`approvedBy` + `approvedAt` / `paidBy` + `paidAt` / `receiptId`) đối với kỳ có `commissionTotal === 0` và `commissionCount === 0`.
+- Bản ghi `Payroll` cũ chỉ có trạng thái `APPROVED`/`PAID` nhưng **không có bằng chứng ledger snapshot** không làm khóa kỳ hóa đơn, không chặn sửa nội dung/thay tư vấn và không đóng băng số hiển thị trên bảng lương: `readPayroll` / `salaryOverviewRows` tính động hoa hồng và tổng theo `earnedAt` mà không xóa hay sửa trực tiếp bản ghi lịch sử.
+- Khi ledger của chính hóa đơn **đã thực sự thuộc snapshot chốt lương** (có `payrollId` không phải `DRAFT` hoặc nằm trong `*CommissionIds` của payroll `APPROVED`/`PAID`): giữ nguyên bất biến snapshot; chặn đổi tháng/xóa/hủy/thay tư vấn làm thay đổi ledger đã chốt; nếu phát sinh bút toán bù `adjustInvoice` cho chính ledger đã chốt đó thì bút toán bù vẫn đi vào kỳ mở sau các kỳ có snapshot chốt thực sự.
+
+Quy tắc này thay thế phần của `BR-INVOICE-BUSINESS-PERIOD-001` (và các mục `Bút toán bán hàng sau khi chốt lương` trước đó) về việc tự động đẩy khoản mới/điều chỉnh sang tháng mở tiếp theo hoặc khóa toàn bộ tháng/nhân viên chỉ theo `Payroll.status in ['APPROVED', 'PAID']`. Không mở rộng quyền sửa hóa đơn đã thanh toán; mọi giới hạn hiện có của `updateInvoice`/`applyInvoiceAdjustment`/`replacePackageAdvisor` về khoản thu, kho, quyền lợi và chữ ký được giữ nguyên.
+
+## [Đã được cập nhật một phần bởi BR-PAYROLL-SNAPSHOT-PERIOD-001] BR-INVOICE-BUSINESS-PERIOD-001 — 01/12/2026
+
+CONFIRMED theo yêu cầu mới nhất: kỳ doanh thu/hoa hồng hóa đơn theo ngày nghiệp vụ, độc lập thời điểm nhập và thực thu. Với kỳ mở, hóa đơn tháng 11 nhập/thu tháng 12 tạo hoa hồng tháng 11; chuyển ngày qua tháng chuyển các ledger chưa chốt trong cùng transaction và tính lại DRAFT cả hai kỳ. Không đổi createdAt của ledger/payroll, nguồn/amount/ID ledger, lịch sử thu, tồn kho hoặc performedAt chỉ để chuyển kỳ. Giữ quỹ sản phẩm 5% cộng/làm tròn cấp tổng rồi phân bổ tỷ trọng; hai KTV vẫn lưu đủ, hoa hồng cố định chỉ cho người chính.
+
+CONFIRMED: số dự kiến không cần duyệt/chi hoặc bấm cập nhật để thấy số mới. APPROVED/PAID không đổi. PROPOSED kỹ thuật: dùng Invoice.createdAt làm ngày nghiệp vụ theo contract hiện có, recordedAt là nhập liệu, ledger.earnedAt là kỳ được trả; khoản mới/điều chỉnh nhắm kỳ đã chốt đi theo cơ chế kỳ mở đầu tiên hiện có. Chưa có cơ chế an toàn chuyển cả ledger đã gắn payroll chốt: từ chối đổi tháng hóa đơn đó bằng 409 để đối soát, kể cả tham chiếu payroll legacy. Xem [bản đồ ngày, phạm vi và kiểm thử](INVOICE_BUSINESS_DATE.md). Quy tắc mới ưu tiên hơn phần lịch sử mô tả sửa ngày không ảnh hưởng kỳ hoa hồng.
+
 ## Nguồn đăng nhập Preview — 01/12/2026
 
 PROPOSED kỹ thuật theo yêu cầu sửa 403: backend giữ kiểm tra nguồn trước xác thực/ghi dữ liệu; chỉ bổ sung HTTPS origin chính xác của deployment/nhánh từ biến hệ thống Vercel khi `VERCEL=1`, `VERCEL_ENV=preview`. Production vẫn chỉ tin `APP_ORIGIN`. Không wildcard Vercel, không tin header Host/Referer để cấp quyền nguồn, không thay mật khẩu/session/quyền tenant hoặc dữ liệu. Chi tiết tại [API](API.md) và [cấu hình Preview](PREVIEW_ORIGIN.md).

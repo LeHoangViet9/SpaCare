@@ -1,4 +1,5 @@
 import {withFixtureProductSeller} from './product-seller-input';
+import {invoiceBusinessDateIntegration} from './invoice-business-date-integration';
 import {availableFixtureStaffPhone,staffPhoneIntegration} from './staff-phone-integration';
 import { platformAdminIntegration } from './platform-admin-integration';
 import {platformImportIntegration} from './platform-import-integration';
@@ -2123,7 +2124,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const assignedToOtherPayroll=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:{$exists:false}},{$set:{payrollId:otherPayroll._id}});
       assert.equal(assignedToOtherPayroll.matchedCount,1);
       const draftBeforeForeignOwnerReject=(await Payroll.findById(draft.id))!.toObject();
-      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/hoa hồng đã thay đổi/i);
+      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/Số tiền đã thay đổi/i);
       assert.deepEqual((await Payroll.findById(draft.id))!.toObject(),draftBeforeForeignOwnerReject,'approval must leave the draft unchanged when a snapshot ledger belongs to another payroll');
       assert.ok((await Payroll.findById(otherPayroll._id))!.invoiceLineCommissionIds.some((id:any)=>String(id)===String(retryOwnedLineId)),'foreign payroll snapshot retains the ledger ID');
       assert.equal(String((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId),String(otherPayroll._id),'rejected approval must not reassign a ledger from another payroll');
@@ -2323,7 +2324,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await add(SharedSaleCommission,37500,'PAYMENT');
       const query=(view:string)=>payrollQuery(new URLSearchParams({month,employee:staffId,view}));
       const stale=await readPayroll(actor,query('salary'));
-      assert.equal(stale.rows[0].commissionTotal,100000);assert.equal(stale.rows[0].latestCommissionTotal,302500);assert.equal(stale.rows[0].needsRecalculation,true);
+      assert.equal(stale.rows[0].commissionTotal,302500);assert.equal(stale.rows[0].total,5502500);assert.equal(stale.rows[0].latestCommissionTotal,302500);assert.equal(stale.rows[0].needsRecalculation,true);
       await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:5300000}),status(409));
       for(let i=0;i<2;i++) await call('savePayroll',{id:draft.id,staffId,month});
       const updated=(await Payroll.findById(draft.id))!;
@@ -2761,6 +2762,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
         await assert.rejects(call(action,data));
       }
     });
+    await t.test('late invoice business date: revenue, commissions, automatic drafts, receipt preservation and settled locks',()=>invoiceBusinessDateIntegration(extraSpaIds));
     await t.test('package advisor replacement: preservation, rounding, chain, payroll, race and rollback',()=>invoiceReplacementIntegration(extraSpaIds));
     await t.test('P2 replacement: real transfer, distinct ledger timestamps, payroll periods and scoped legacy migration',()=>invoiceReplacementP2Integration(extraSpaIds));
   } finally {

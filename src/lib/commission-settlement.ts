@@ -1,9 +1,10 @@
 import type { ClientSession } from 'mongoose';
-import { Payroll } from './models';
+import { Commission, InvoiceLineCommission, Payroll, SaleCommission, SharedSaleCommission } from './models';
+import { isSettledPayrollSnapshot, payrollSnapshotLedgerIds } from './salary-overview';
 
 type TenantScope = { spaId: unknown; staffId?: unknown };
 type CommissionLedgerName = 'commission' | 'invoiceLineCommission' | 'saleCommission' | 'sharedSaleCommission';
-type CommissionRows = Record<CommissionLedgerName, Array<{ _id: unknown; payrollId?: unknown }>>;
+export type CommissionRows = Record<CommissionLedgerName, Array<{ _id: unknown; payrollId?: unknown }>>;
 
 // Legacy approved payrolls may hold InvoiceLineCommission IDs in commissionIds
 // without backfilling payrollId on the ledger row. Keep that immutable history
@@ -107,11 +108,98 @@ export async function hasSettledCommissionLedgers(
   rows: CommissionRows,
   session: ClientSession,
 ): Promise<boolean> {
-  if (Object.values(rows).some(ledgerRows => ledgerRows.some(row => row.payrollId))) return true;
+  return (await settledCommissionLedgerIdSet(scope, rows, session)).size > 0;
+}
+
+/** Returns the subset of ledger IDs from `rows` that belong to an actually settled snapshot. */
+export async function settledCommissionLedgerIdSet(
+  scope: TenantScope,
+  rows: CommissionRows,
+  session: ClientSession,
+): Promise<Set<string>> {
+  const result = new Set<string>();
+  const directPayrollIds = new Map<string, string[]>();
+  for (const row of Object.values(rows).flat()) {
+    if (!row.payrollId) continue;
+    const key = String(row.payrollId);
+    const list = directPayrollIds.get(key) || [];
+    list.push(String(row._id));
+    directPayrollIds.set(key, list);
+  }
+  if (directPayrollIds.size) {
+    const payrolls = await Payroll.find({ ...scope, _id: { $in: [...directPayrollIds.keys()] } })
+      .select('_id status')
+      .session(session)
+      .lean();
+    const statusById = new Map(payrolls.map(p => [String(p._id), String(p.status)]));
+    for (const [payrollId, ledgerIds] of directPayrollIds) {
+      if (statusById.get(payrollId) !== 'DRAFT') {
+        for (const id of ledgerIds) result.add(id);
+      }
+    }
+  }
   const settled = await legacySettledCommissionLedgerIds(
     scope,
     Object.fromEntries(Object.entries(rows).map(([name, ledgerRows]) => [name, ledgerRows.map(row => row._id)])) as Partial<Record<CommissionLedgerName, unknown[]>>,
     session,
   );
-  return Object.values(settled).some(ids => ids.size > 0);
+  for (const ids of Object.values(settled)) {
+    for (const id of ids) result.add(id);
+  }
+  return result;
+}
+
+/** Identifies which APPROVED/PAID payroll documents have actual snapshot ledger evidence. */
+export async function settledPayrollIdsIn(
+  scope: TenantScope,
+  payrolls: Array<{
+    _id: unknown;
+    status?: string;
+    approvedBy?: unknown;
+    approvedAt?: unknown;
+    paidBy?: unknown;
+    paidAt?: unknown;
+    receiptId?: unknown;
+    commissionTotal?: number;
+    commissionCount?: number;
+    commissionIds?: unknown[];
+    invoiceLineCommissionIds?: unknown[];
+    saleCommissionIds?: unknown[];
+    sharedSaleCommissionIds?: unknown[];
+  }>,
+  session?: ClientSession,
+): Promise<Set<string>> {
+  const candidates = payrolls.filter(p => ['APPROVED', 'PAID'].includes(String(p.status)));
+  const needLedgerLookup = candidates.filter(p => payrollSnapshotLedgerIds(p).length === 0).map(p => p._id);
+  const attachedPayrollIds = new Set<string>();
+  if (needLedgerLookup.length) {
+    const filter = { spaId: scope.spaId, payrollId: { $in: needLedgerLookup }, cancelledAt: { $exists: false } };
+    for (const model of [Commission, InvoiceLineCommission, SaleCommission, SharedSaleCommission]) {
+      let query = model.find(filter).select('payrollId');
+      if (session) query = query.session(session);
+      const found = await query.lean();
+      for (const row of found) {
+        if (row.payrollId) attachedPayrollIds.add(String(row.payrollId));
+      }
+    }
+  }
+  const settled = new Set<string>();
+  for (const payroll of candidates) {
+    if (isSettledPayrollSnapshot(payroll, attachedPayrollIds)) settled.add(String(payroll._id));
+  }
+  return settled;
+}
+
+export async function settledStaffPayrollMonths(
+  scope: TenantScope,
+  staffId: unknown,
+  session: ClientSession,
+): Promise<Set<string>> {
+  const payrolls = await Payroll.find({ ...scope, staffId, status: { $in: ['APPROVED', 'PAID'] } })
+    .select('_id month status approvedBy approvedAt paidBy paidAt receiptId commissionTotal commissionCount commissionIds invoiceLineCommissionIds saleCommissionIds sharedSaleCommissionIds')
+    .session(session)
+    .lean();
+  if (!payrolls.length) return new Set();
+  const settledIds = await settledPayrollIdsIn(scope, payrolls, session);
+  return new Set(payrolls.filter(p => settledIds.has(String(p._id))).map(p => String(p.month)));
 }

@@ -1,5 +1,22 @@
 # SpaCare — Kế hoạch và hướng dẫn kiểm thử (SWT)
 
+## Ngày nghiệp vụ hóa đơn nhập trễ — 01/12/2026
+
+Worktree outputs/spa-admin, nhánh feature/platform-spa-admin, HEAD 1eec90c trước sửa. Giữ nguyên các thay đổi sẵn có ở docs/PREVIEW_ORIGIN.md, tests/staff-login-fixture.ts và tests/staff-phone.test.mjs. [Bản đồ ngày trước sửa, hành vi mới và giới hạn](INVOICE_BUSINESS_DATE.md).
+
+Kiểm thử mới: invoice-business-date-fixture.ts (clock 01/12/2026, model doubles) và invoice-business-date-integration.ts (MongoDB thật qua harness có guard). Bao phủ doanh thu/hoa hồng tháng trước và dòng tiền tháng hiện tại; hai KTV/hoa hồng người chính, hai người bán/quỹ 5% số lẻ, hai kỳ DRAFT tự tính, GET dự kiến và tổng quan không ghi DB, duyệt nguồn mới không savePayroll để refresh; giữ createdAt payroll/ledger, recordedAt/performedAt, Payment/CashEntry/stock; sửa cùng ngày đối soát nguồn chưa chốt, đổi tháng, retry, rollback audit, VOID và khóa APPROVED/PAID/legacy. Các ca thay thế tư vấn và điều chỉnh cũ chạy cùng toàn bộ suite.
+
+Kết quả local:
+
+- `npm.cmd test`: PASS 308/308; log outputs/business-date-unit.log. Salary table kiểm bằng SSR, gồm tổng dự kiến khi chưa lập payroll; không ghi nhận một lượt Playwright đầy đủ.
+- `npm.cmd run typecheck`: PASS.
+- `npm.cmd run build`: PASS, còn cảnh báo convention middleware → proxy hiện có; log outputs/business-date-build.log. next-env.d.ts do build sinh được trả về nội dung trước sửa.
+- `npm.cmd run test:integration`: BLOCKED [DOCKER_CLI], Docker không có trong PATH.
+- Harness chạy trực tiếp với INTEGRATION_ENV cố định của tests/integration-safety.ts trên replica set local `127.0.0.1:27019/spacare_test`: PASS 84/84, 0 fail/skip. Giữ toàn bộ guard server/schema/namespace; chỉ tạo và dọn fixture của lượt test, không reset/drop database hoặc xóa volume. Log outputs/business-date-integration.log. Lệnh: `node --import tsx --input-type=module -e "import {INTEGRATION_ENV} from './tests/integration-safety.ts';import {spawnSync} from 'node:child_process';const result=spawnSync(process.execPath,['--import','tsx','--test','tests/integration.test.ts'],{env:{...process.env,...INTEGRATION_ENV},stdio:'inherit'});process.exitCode=result.status??1;"`.
+- `git diff --check`: PASS.
+
+Không nạp file env staging/Preview/Production hoặc kết nối dữ liệu vận hành; không đổi secrets, migration/backfill, stage/commit/push/merge/deploy. Một số kỳ vọng test lịch sử được cập nhật theo yêu cầu mới: DRAFT/NOT_CREATED hiển thị live, hoa hồng chuyển theo ngày nghiệp vụ, khoản bù tìm kỳ mở từ tháng nghiệp vụ; vẫn giữ các đối chiếu nguồn tiền, dữ liệu thực hiện và snapshot đã chốt.
+
 ## Origin Vercel Preview — 01/12/2026
 
 Worktree `outputs/spa-admin`, nhánh `feature/platform-spa-admin`, HEAD `829a024`; sạch trước sửa. Checkout ngoài `feature/invoice-replacement` có thay đổi sẵn có, được giữ nguyên. Nguyên nhân và cấu hình cần đối chiếu: [PREVIEW_ORIGIN.md](PREVIEW_ORIGIN.md).

@@ -15,7 +15,7 @@ const clone=(v:any)=>JSON.parse(JSON.stringify(v));let state:Record<string,any[]
 function match(row:any,f:any):boolean{return Object.entries(f).every(([key,value]:any)=>{
   if(key==='$or')return value.some((p:any)=>match(row,p));if(key==='$and')return value.every((p:any)=>match(row,p));
   const actual=row[key];if(value&&typeof value==='object'&&!(value instanceof mongoose.Types.ObjectId)&&!(value instanceof Date))return Object.entries(value).every(([op,v]:any)=>{
-    if(op==='$exists')return (actual!==undefined)===v;if(op==='$in')return v.some((n:any)=>String(n)===String(actual));if(op==='$ne')return String(actual)!==String(v);
+    if(op==='$exists')return (actual!==undefined)===v;if(op==='$in')return v.some((n:any)=>(Array.isArray(actual)?actual:[actual]).some((a:any)=>String(n)===String(a)));if(op==='$ne')return String(actual)!==String(v);
     if(op==='$gte')return new Date(actual)>=new Date(v);if(op==='$lt')return new Date(actual)<new Date(v);throw Error('Unhandled filter '+op);
   });return String(actual)===String(value);
 });}
@@ -205,14 +205,15 @@ assert.equal(current({_id:refundedSale.id}).paid,900);
 await call('payment',{invoiceId:refundedSale.id,amount:100,method:'CASH',receivedConfirmation:true});
 assert.equal(total(refundedSale.id),20,'historical refund must not be subtracted twice');
 assert.equal(current({_id:refundedSale.id}).financialRevision,1,'normalizing refunded money must use net paid semantics');
-// Package sale/refund deltas must also reach the next open payroll period.
+// New unrelated package sales/refunds keep the invoice business month even when
+// the seller has a settled PAID payroll snapshot for a different invoice.
 const latePackage=await call('sellPackage',{customerId:customer,templateId:template._id,sellerId:tech});
 await call('payment',{invoiceId:latePackage.invoiceId,amount:600,method:'CASH',receivedConfirmation:true});
 await call('refundPackage',{invoiceId:latePackage.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic post-settlement refund'});
 const lateRows=state.SaleCommission.filter(r=>r.invoiceId===latePackage.invoiceId&&r.category==='PACKAGE_SALE');
 assert.equal(lateRows.reduce((sum,row)=>sum+row.amount,0),25);
 assert.ok(lateRows.some(row=>row.amount===-5));
-assert.ok(lateRows.every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)>payroll.month));
+assert.ok(lateRows.every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)===payroll.month));
 assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
 
 const openSeller=add(User,{name:'Synthetic open-period seller',role:'STAFF',active:true});
@@ -221,7 +222,7 @@ await call('payment',{invoiceId:sharedLate.invoiceId,amount:600,method:'CASH',re
 await call('refundPackage',{invoiceId:sharedLate.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic shared post-settlement refund'});
 const sharedLateRows=state.SharedSaleCommission.filter(r=>r.invoiceId===sharedLate.invoiceId);
 assert.equal(sharedLateRows.reduce((sum,row)=>sum+row.amount,0),25);
-assert.ok(sharedLateRows.filter(row=>row.staffId===tech).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)>payroll.month));
+assert.ok(sharedLateRows.filter(row=>row.staffId===tech).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)===payroll.month));
 assert.ok(sharedLateRows.filter(row=>row.staffId===openSeller._id).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)===payroll.month));
 
 // Customer phones are optional identities, normalized only when supplied.

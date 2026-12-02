@@ -45,7 +45,7 @@ state.Day=[{_id:'f'.repeat(24),spaId,day:spaDay(),status:'OPEN'}];
 let queue=Promise.resolve(), transactionCalls=0;
 (mongoose.connection as any).transaction=(fn:any)=>{transactionCalls++;const result=queue.then(async()=>{const before=clone(state);try{return await fn({fixture:true});}catch(e){state=before;throw e;}});queue=result.catch(()=>{});return result;};
 const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
-function invoice(total=400000,kind='SERVICE',customer=customerId){const row={_id:String(new mongoose.Types.ObjectId()),spaId,customerId:customer,serviceId,kind,total,paid:0};state.Invoice.push(row);return row;}
+function invoice(total=400000,kind='SERVICE',customer=customerId){const row={_id:String(new mongoose.Types.ObjectId()),spaId,customerId:customer,serviceId,kind,total,paid:0,createdAt:new Date().toISOString()};state.Invoice.push(row);return row;}
 const payment=(method:string,amount:number,extra:any={})=>({method,amount,receivedConfirmation:true,...extra});
 const split=(bill:any,payments:any[],key=randomUUID())=>call('splitPayment',{invoiceId:bill._id,payments},key);
 const current=(bill:any)=>state.Invoice.find(row=>row._id===bill._id);
