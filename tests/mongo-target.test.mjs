@@ -1,0 +1,152 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { tsImport } from 'tsx/esm/api';
+import { resolveMongoTarget, assertConnectedMongoTarget } from '../src/lib/mongo-target.js';
+const { runPlatformAdminSetup } = await tsImport('../scripts/setup-platform-admin.ts', import.meta.url);
+
+const allowlist = JSON.stringify({
+  preview: { database: 'spacare_preview', hosts: ['preview.example.test'] },
+  production: { database: 'spacare_live', hosts: ['production.example.test'] },
+});
+
+function previewEnv(overrides = {}) {
+  return {
+    SPACARE_ENV: 'preview',
+    SPACARE_TARGET_DATABASE: 'spacare_preview',
+    SPACARE_MONGODB_ALLOWED_HOSTS: allowlist,
+    SPACARE_MONGODB_PRODUCTION_HOSTS: JSON.stringify(['production.example.test']),
+    VERCEL: '1',
+    VERCEL_ENV: 'preview',
+    MONGODB_URI: 'mongodb+srv://preview.example.test/spacare_preview?retryWrites=true',
+    ...overrides,
+  };
+}
+
+test('Mongo target requires exact Preview host and database plus an independent Production mapping', () => {
+  const target = resolveMongoTarget(previewEnv());
+  assert.equal(target.environment, 'preview');
+  assert.equal(target.database, 'spacare_preview');
+  assert.equal(target.hostname, 'preview.example.test');
+
+  for (const env of [
+    previewEnv({ MONGODB_URI: 'mongodb+srv://other.mongodb.net/spacare_preview' }),
+    previewEnv({ MONGODB_URI: 'mongodb+srv://spacare-staging.vufhaa2.mongodb.net/spacare_live' }),
+    previewEnv({ SPACARE_TARGET_DATABASE: 'spacare_live' }),
+    previewEnv({ SPACARE_MONGODB_ALLOWED_HOSTS: '' }),
+    previewEnv({ MONGODB_URI: 'not-a-mongodb-uri' }),
+    previewEnv({ MONGODB_URI: '' }),
+    previewEnv({ SPACARE_ENV: '' }),
+    previewEnv({ SPACARE_MONGODB_PRODUCTION_HOSTS: undefined }),
+    previewEnv({ SPACARE_MONGODB_PRODUCTION_HOSTS: '' }),
+    previewEnv({ SPACARE_MONGODB_PRODUCTION_HOSTS: 'not-json' }),
+    previewEnv({ SPACARE_MONGODB_PRODUCTION_HOSTS: JSON.stringify(['*.example.test']) }),
+    previewEnv({ SPACARE_MONGODB_PRODUCTION_HOSTS: JSON.stringify(['production.example.test:27017']) }),
+    previewEnv({ VERCEL_ENV: 'production' }),
+    previewEnv({
+      SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({
+        preview: { database: 'spacare_preview', hosts: ['preview.example.test'] },
+        production: { database: 'spacare_preview', hosts: ['preview.example.test'] },
+      }),
+    }),
+  ]) assert.throws(() => resolveMongoTarget(env));
+});
+
+test('Preview rejects every exact Production hostname even when the database differs', () => {
+  const env = previewEnv({
+    SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({
+      preview: { database: 'spacare_preview', hosts: ['production.example.test'] },
+      production: { database: 'spacare_live', hosts: ['another-production.example.test'] },
+    }),
+    SPACARE_MONGODB_PRODUCTION_HOSTS: JSON.stringify(['production.example.test']),
+    MONGODB_URI: 'mongodb+srv://production.example.test/spacare_preview',
+  });
+  assert.throws(() => resolveMongoTarget(env));
+});
+
+test('Preview rejects a hostname listed as Production independently of database name', () => {
+  const env = previewEnv({
+    SPACARE_MONGODB_PRODUCTION_HOSTS: JSON.stringify(['preview.example.test']),
+  });
+  assert.throws(() => resolveMongoTarget(env));
+});
+
+test('Preview accepts a non-Production host only when its exact Preview allowlist matches', () => {
+  const target = resolveMongoTarget(previewEnv({
+    SPACARE_MONGODB_PRODUCTION_HOSTS: JSON.stringify(['production.example.test']),
+  }));
+  assert.equal(target.hostname, 'preview.example.test');
+  assert.throws(() => resolveMongoTarget(previewEnv({
+    MONGODB_URI: 'mongodb+srv://unlisted.example.test/spacare_preview',
+  })));
+});
+
+test('Mongo target accepts an explicitly mapped Production target and exact local host/port', () => {
+  const production = resolveMongoTarget({
+    SPACARE_ENV: 'production',
+    SPACARE_TARGET_DATABASE: 'spacare_live',
+    SPACARE_MONGODB_ALLOWED_HOSTS: allowlist,
+    MONGODB_URI: 'mongodb+srv://production.example.test/spacare_live',
+  });
+  assert.equal(production.database, 'spacare_live');
+  assert.equal(production.hostname, 'production.example.test');
+
+  const local = resolveMongoTarget({
+    SPACARE_ENV: 'test',
+    SPACARE_TARGET_DATABASE: 'spacare_test',
+    SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({
+      test: { database: 'spacare_test', hosts: ['127.0.0.1:27019'] },
+    }),
+    MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_test',
+  });
+  assert.equal(local.port, '27019');
+  assert.throws(() => resolveMongoTarget({
+    SPACARE_ENV: 'test',
+    SPACARE_TARGET_DATABASE: 'spacare_test',
+    SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({
+      test: { database: 'spacare_test', hosts: ['127.0.0.1:27018'] },
+    }),
+    MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_test',
+  }));
+});
+
+test('connected identity is checked and invalid CLI apply is rejected before connect or writes', async () => {
+  const validEnv = previewEnv();
+  const target = resolveMongoTarget(validEnv);
+  assert.throws(() => assertConnectedMongoTarget({
+    host: 'preview.example.test',
+    db: { databaseName: 'spacare_live' },
+  }, target));
+
+  let connects = 0, writes = 0;
+  const dependencies = {
+    async connect() { connects++; },
+    async disconnect() {},
+    async assertIndexes() {},
+    async ensureIndexes() { writes++; },
+    async checkDuplicateSlugs() {},
+    async bootstrap() { writes++; },
+  };
+  await assert.rejects(runPlatformAdminSetup([
+    '--mode=indexes', '--database=spacare_preview',
+    '--confirm=preview:spacare_preview', '--apply',
+  ], previewEnv({ MONGODB_URI: 'mongodb+srv://unlisted.example.test/spacare_preview' }), dependencies));
+  assert.equal(connects, 0);
+  assert.equal(writes, 0);
+
+  const wrongConnectedTarget = {
+    ...dependencies,
+    async connect(expected) {
+      connects++;
+      assertConnectedMongoTarget({
+        host: expected.hostname,
+        db: { databaseName: 'spacare_live' },
+      }, expected);
+    },
+  };
+  await assert.rejects(runPlatformAdminSetup([
+    '--mode=indexes', '--database=spacare_preview',
+    '--confirm=preview:spacare_preview', '--apply',
+  ], validEnv, wrongConnectedTarget));
+  assert.equal(connects, 1);
+  assert.equal(writes, 0);
+});

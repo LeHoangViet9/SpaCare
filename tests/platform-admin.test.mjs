@@ -29,11 +29,22 @@ test('platform server page and API enforce their own session and role before rea
   });
 });
 test('platform setup defaults deny and requires matching environment and database confirmations', () => {
-  const env = { SPACARE_ENV: 'local', MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0' };
+  const env = {
+    SPACARE_ENV: 'local',
+    SPACARE_TARGET_DATABASE: 'spacare_test',
+    SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({ local: { database: 'spacare_test', hosts: ['127.0.0.1:27019'] } }),
+    MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0',
+  };
   assert.equal(platformSetupTarget(env, 'spacare_test', 'local:spacare_test').production, false);
   for (const patch of [{ SPACARE_ENV: '' }, { VERCEL_ENV: 'production' }, { MONGODB_URI: 'mongodb://127.0.0.1/spacare_live' }]) assert.throws(() => platformSetupTarget({ ...env, ...patch }, 'spacare_test', 'local:spacare_test'));
+  assert.throws(() => platformSetupTarget({ ...env, MONGODB_URI: 'mongodb://other.example.test:27019/spacare_test' }, 'spacare_test', 'local:spacare_test'));
   assert.throws(() => platformSetupTarget(env, 'spacare_test', ''));
-  assert.throws(() => platformSetupTarget({ SPACARE_ENV: 'preview', MONGODB_URI: 'mongodb://127.0.0.1/spacare_live' }, 'spacare_live', 'preview:spacare_live'));
+  assert.throws(() => platformSetupTarget({
+    SPACARE_ENV: 'preview',
+    SPACARE_TARGET_DATABASE: 'spacare_live',
+    SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({ preview: { database: 'spacare_live', hosts: ['127.0.0.1:27017'] } }),
+    MONGODB_URI: 'mongodb://127.0.0.1:27017/spacare_live',
+  }, 'spacare_live', 'preview:spacare_live'));
 });
 test('tenant requests and login reject suspended spas and disabled owners, and login shares the Control lock', () => {
   execFileSync(process.execPath, ['--import', 'tsx', '--experimental-test-module-mocks', fileURLToPath(new URL('./tenant-auth-fixture.ts', import.meta.url))], {

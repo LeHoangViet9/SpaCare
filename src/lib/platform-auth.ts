@@ -9,6 +9,7 @@ import { ensure } from './rules';
 import { z } from 'zod';
 import { assertWritesAllowed } from './write-freeze';
 import { logPlatformLoginFailure, type PlatformLoginStage } from './platform-login-diagnostics';
+import { assertLoginAttemptIndexes } from './login-attempt-indexes';
 
 export const PLATFORM_COOKIE = 'spacare_platform_session';
 export type PlatformActor = { id: string; name: string; role: 'PLATFORM_ADMIN' };
@@ -34,6 +35,8 @@ export async function platformLogin(raw: unknown) {
   try {
     await connect();
     const key = hash(`platform:${input.email}:${Math.floor(Date.now() / 900000)}`);
+    stage = 'verify_login_attempt_indexes';
+    await assertLoginAttemptIndexes();
     stage = 'write_login_attempt';
     const attempt = await LoginAttempt.findOneAndUpdate({ key }, { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(Date.now() + 1800000) } }, { upsert: true, returnDocument: 'after' });
     ensure(attempt.count <= 10, 'Thử đăng nhập quá nhiều. Vui lòng chờ 15 phút.', 429);

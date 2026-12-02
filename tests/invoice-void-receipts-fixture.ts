@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import {mock} from 'node:test';
 import mongoose from 'mongoose';
 import {randomUUID} from 'node:crypto';
-import {operate} from '../src/lib/operations';
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
+const {operate}=await import('../src/lib/operations');
 import {allModels, PackageTemplate, TreatmentUse, Appointment, Invoice, InvoiceAdjustment, User, Control, Customer, CashEntry, Payment, Deposit, Allocation, CashCard, CashCardUse, Treatment, Commission, InvoiceLineCommission, SaleCommission, SharedSaleCommission, Payroll, Service, Product, StockMovement, Day, Audit, Idempotency} from '../src/lib/models';
 import {spaDay} from '../src/lib/rules';
 import {cashFlowNet} from '../src/lib/cash-flow';

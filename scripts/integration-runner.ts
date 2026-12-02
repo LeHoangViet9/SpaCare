@@ -18,7 +18,7 @@ export function assertIntegrationCompose(raw: string) {
   const mongo = config?.services?.mongo, ports = mongo?.ports, mounts = mongo?.volumes;
   const volume = config?.volumes?.platform_spa_admin_mongo;
   if (config?.name !== INTEGRATION_PROJECT || ports?.length !== 1
-    || ports[0].host_ip !== '127.0.0.1' || String(ports[0].published) !== '27019' || Number(ports[0].target) !== 27017
+    || ports[0].host_ip !== '127.0.0.1' || String(ports[0].published) !== '27019' || Number(ports[0].target) !== 27019
     || ports[0].protocol !== 'tcp' || !Array.isArray(mounts)
     || mounts.filter((mount: { target?: string }) => mount.target === '/data/db').length !== 1
     || !mounts.some((mount: { type?: string; source?: string; target?: string }) => mount.type === 'volume' && mount.source === 'platform_spa_admin_mongo' && mount.target === '/data/db')

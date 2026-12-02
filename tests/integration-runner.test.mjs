@@ -5,7 +5,7 @@ import { prepareIntegrationDatabase, runCommand, runIntegration, assertIntegrati
 import { assertIntegrationEnvironment, INTEGRATION_ENV } from './integration-safety.ts';
 
 const topology = () => ({ name: INTEGRATION_PROJECT, services: { mongo: {
-  ports: [{ host_ip: '127.0.0.1', published: '27019', target: 27017, protocol: 'tcp' }],
+  ports: [{ host_ip: '127.0.0.1', published: '27019', target: 27019, protocol: 'tcp' }],
   volumes: [{ type: 'volume', source: 'platform_spa_admin_mongo', target: '/data/db' }],
 } }, volumes: { platform_spa_admin_mongo: { name: INTEGRATION_VOLUME } } });
 function fixture({ failAt, exit = 0, env = {}, prepareError, config = topology(), endpoint = 'npipe:////./pipe/dockerDesktopLinuxEngine' } = {}) {
@@ -97,7 +97,7 @@ test('npm integration command and compose topology match the runner safety targe
   const pkg = JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
   assert.equal(pkg.scripts['test:integration'],'node --import tsx scripts/test-integration.ts');
   const compose = readFileSync(new URL('../compose.yaml',import.meta.url),'utf8');
-  assert.match(compose,/127\.0\.0\.1:27019:27017/);
+  assert.match(compose,/127\.0\.0\.1:27019:27019/);
   assert.match(compose,/^name: spacare-platform-spa-admin\r?\n/);
   assert.match(compose,/volumes: \["platform_spa_admin_mongo:\/data\/db"\]/);
   assert.doesNotMatch(compose,/27018|external:|spacare-invoice-replacement|name: spacare_mongo/);

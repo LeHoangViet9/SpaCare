@@ -9,6 +9,7 @@ import { ensure } from '@/lib/rules';
 import { failure } from '@/lib/http';
 import { assertWritesAllowed } from '@/lib/write-freeze';
 import { issueTenantSession } from '@/lib/tenant-login';
+import { assertLoginAttemptIndexes } from '@/lib/login-attempt-indexes';
 const dummyHash = hashPassword('dummy-password-for-timing-check');
 export const runtime = 'nodejs';
 export async function POST(request: Request) {
@@ -21,6 +22,8 @@ export async function POST(request: Request) {
     const { identity, password } = loginInput.parse(await request.json());
     stage = 'loginConnect';
     await connect();
+    stage = 'loginIndexCheck';
+    await assertLoginAttemptIndexes();
     stage = 'loginThrottle';
     // Server-owned time bucket; no spoofable forwarded IP is trusted for throttling.
     const key = hash(`${identity.kind}:${identity.value}:${Math.floor(Date.now() / 900_000)}`);

@@ -27,7 +27,7 @@ test('correction and real-refund inputs reject silent privileges, negative amoun
   assert.equal(invoiceAdjustmentRefundInput.safeParse({...refund,receivedConfirmation:false}).success,false);
 });
 test('owner financial corrections preserve sources and payroll, recheck preview, rollback and refund only on confirmation (model doubles)',()=>{
-  execFileSync(process.execPath,['--import','tsx',fileURLToPath(new URL('./invoice-adjustment-fixture.ts',import.meta.url))],{stdio:'pipe',timeout:20000});
+  execFileSync(process.execPath,['--import','tsx','--experimental-test-module-mocks',fileURLToPath(new URL('./invoice-adjustment-fixture.ts',import.meta.url))],{env:{...process.env,MONGODB_URI:'',SPACARE_ENV:'',VERCEL:'',VERCEL_ENV:''},stdio:'pipe',timeout:20000});
 });
 test('invoice list uses accessible correction/void icons and preserves debt payment action',()=>{
   execFileSync(process.execPath,['--import','tsx',fileURLToPath(new URL('./invoice-adjustment-ui-fixture.tsx',import.meta.url))],{stdio:'pipe',timeout:15000});

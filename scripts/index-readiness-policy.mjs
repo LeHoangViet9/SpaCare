@@ -4,6 +4,10 @@ export class ReadinessError extends Error {
 }
 export function safeError(error) {
   if (error instanceof ReadinessError && /^BLOCKED_[A-Z_]+$/.test(error.code)) return error.code;
+  if (error?.name === 'MongoTargetConfigError') return 'BLOCKED_TARGET';
+  if (error?.name === 'MongoTopologyError' && typeof error.code === 'string' && /^[A-Z_]+$/.test(error.code)) {
+    return `BLOCKED_${error.code}`;
+  }
   if (error?.code === 11000) return 'BLOCKED_DUPLICATE_KEY';
   if (error?.code === 13 || error?.code === 18) return 'BLOCKED_AUTHORIZATION';
   return 'BLOCKED_DATABASE_OPERATION';

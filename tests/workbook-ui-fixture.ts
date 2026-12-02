@@ -6,9 +6,10 @@ import { allModels, Spa, User, Control, Customer, Service, Appointment, Invoice,
 import { hashPassword, hash } from '../src/lib/password';
 import { operate } from '../src/lib/operations';
 import { spaDay } from '../src/lib/rules';
-const uri=process.env.MONGODB_URI||'';assert.equal(new URL(uri).pathname,'/spacare_test');
+import { connectWorkbookDatabase, resolveWorkbookTarget } from './workbook-target';
+resolveWorkbookTarget(process.env);
 const out='outputs/test-review-20261021/ui-fixture.json';
-await mongoose.connect(uri,{autoIndex:false});
+await connectWorkbookDatabase();
 try {
  if(process.argv.includes('--cleanup')) {
   const f=JSON.parse(await fs.readFile(out,'utf8'));

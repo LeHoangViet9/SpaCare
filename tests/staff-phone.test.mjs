@@ -6,8 +6,8 @@ test('staff phones normalize for login, legacy emails remain valid, and index mi
     env: { ...process.env, MONGODB_URI: '' }, stdio: 'pipe', timeout: 15000,
   });
 });
-test('login authenticates canonical phone and legacy email, throttles phone variants, and denies wrong passwords/inactive accounts', () => {
+test('login preserves identity/throttling and distinguishes Preview credential 401 from origin 403 without changing Production', () => {
   execFileSync(process.execPath, ['--import', 'tsx', '--experimental-test-module-mocks', fileURLToPath(new URL('./staff-login-fixture.ts', import.meta.url))], {
-    env: { ...process.env, MONGODB_URI: '', APP_ORIGIN: 'http://localhost:3100' }, stdio: 'pipe', timeout: 15000,
+    env: { ...process.env, MONGODB_URI: '', APP_ORIGIN: 'http://localhost:3100', VERCEL: '', VERCEL_ENV: '', SPACARE_WRITE_FREEZE: 'OFF' }, stdio: 'pipe', timeout: 15000,
   });
 });

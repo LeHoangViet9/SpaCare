@@ -1,12 +1,14 @@
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { allModels, Invoice, Customer, Service, CashEntry, Payment, Day, CashCard, PackageTemplate, Product } from '../src/lib/models';
 import { readReport } from '../src/lib/report-read';
 import { readWorkspace } from '../src/lib/workspace-read';
 import { workspaceQuery } from '../src/lib/workspace-query';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
+const { operate } = await import('../src/lib/operations');
 import { spaDay } from '../src/lib/rules';
 
 // In-memory model doubles only. Any attempt to open a database connection fails.

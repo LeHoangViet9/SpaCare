@@ -19,6 +19,9 @@ const REQUIRED_ENV = {
 // Shared by the local runner and guard tests; never load a database URI from an env file.
 export const INTEGRATION_ENV = {
   ...REQUIRED_ENV,
+  SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({
+    integration: { database: EXPECTED.database, hosts: [`${EXPECTED.host}:${EXPECTED.port}`] },
+  }),
   MONGODB_URI: `mongodb://${EXPECTED.host}:${EXPECTED.port}/${EXPECTED.database}?replicaSet=${EXPECTED.replicaSet}&directConnection=true`,
 } as const;
 

@@ -3,6 +3,7 @@ import { mock } from 'node:test';
 import mongoose from 'mongoose';
 import { LoginAttempt, PlatformAdmin, PlatformSession } from '../src/lib/models';
 import { hash, hashPassword, verifyPassword } from '../src/lib/password';
+import { DomainError } from '../src/lib/rules';
 
 const email = 'sensitive-admin@example.test', password = 'sensitive-password-123';
 const passwordHash = hashPassword(password), token = 'sensitive-cookie-token';
@@ -18,6 +19,9 @@ mock.method(console, 'info', (line: string) => { logs.push(line); });
 mock.module('next/headers', { namedExports: { cookies: async () => ({ set: (...args: any[]) => { cookieWrites.push(args); } }) } });
 class DatabaseUnavailableError extends Error { constructor(public code: string) { super('safe database response'); } }
 mock.module('../src/lib/db.ts', { namedExports: { connect: async () => { step('connect_db'); }, DatabaseUnavailableError } });
+mock.module('../src/lib/schema-indexes.ts', { namedExports: {
+  assertSchemaIndexes: async (model: unknown) => { assert.equal(model, LoginAttempt); step('verify_login_attempt_indexes'); },
+} });
 mock.module('../src/lib/password.ts', { namedExports: { hash, hashPassword, verifyPassword: (plain: string, encoded: string) => {
   step('verify_password'); return verifyPassword(plain, encoded);
 } } });
@@ -62,12 +66,16 @@ for (const stage of ['connect_db', 'write_login_attempt', 'find_platform_admin',
   assert.equal(calls.at(-1), stage, 'No later stage executes after failure');
   await assert.rejects(platformLogin({ email, password }), error => error === injected, 'Rethrow the exact original error');
 }
+reset(); failAt = 'verify_login_attempt_indexes';
+await checkFailure('verify_login_attempt_indexes', 503, 'DOMAIN_REJECTED');
+assert.deepEqual(calls, ['connect_db', 'verify_login_attempt_indexes']);
+await assert.rejects(platformLogin({ email, password }), error => error instanceof DomainError && error.status === 503);
 reset(); await checkFailure('check_origin', 403, 'DOMAIN_REJECTED', 'https://foreign.example.test'); assert.deepEqual(calls, []);
 reset(); process.env.APP_ORIGIN = `invalid ${secret}`; await checkFailure('check_origin', 403, 'DOMAIN_REJECTED'); process.env.APP_ORIGIN = 'http://localhost:3100';
 reset(); failAt = 'connect_db'; thrown = new DatabaseUnavailableError('DB_AUTH_FAILED'); await checkFailure('connect_db', 503, 'DB_AUTH_FAILED');
 reset(); failAt = 'write_login_attempt'; thrown = Object.assign(new Error(secret), { code: 13 }); await checkFailure('write_login_attempt', 500, 'DB_UNAUTHORIZED');
 reset(); failAt = 'write_login_attempt'; thrown = Object.assign(new Error(secret), { code: 11000 }); await checkFailure('write_login_attempt', 409, 'DUPLICATE_KEY');
-reset(); count = 11; await checkFailure('write_login_attempt', 429, 'DOMAIN_REJECTED'); assert.deepEqual(calls, ['connect_db', 'write_login_attempt']);
+reset(); count = 11; await checkFailure('write_login_attempt', 429, 'DOMAIN_REJECTED'); assert.deepEqual(calls, ['connect_db', 'verify_login_attempt_indexes', 'write_login_attempt']);
 for (const mode of ['wrong_password', 'inactive', 'missing']) {
   reset(); wrongPassword = mode === 'wrong_password'; active = mode !== 'inactive'; found = mode !== 'missing';
   await checkFailure('verify_password', 401, 'DOMAIN_REJECTED'); assert.equal(calls.at(-1), 'verify_password');

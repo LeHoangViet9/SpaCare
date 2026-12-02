@@ -1,9 +1,11 @@
 import { Spa } from '../src/lib/models';
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
+const { operate } = await import('../src/lib/operations');
 import {
   DiscountProgram, SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product,
   StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission,

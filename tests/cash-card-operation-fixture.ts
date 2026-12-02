@@ -1,9 +1,11 @@
 import { Spa } from '../src/lib/models';
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
+const { operate } = await import('../src/lib/operations');
 import { Payroll,DiscountProgram,SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product, StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission, ServiceGroup, User, Control, Customer, Invoice, CashEntry, CashCard, CashCardUse, Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service } from '../src/lib/models';
 import { spaDay } from '../src/lib/rules';
 const spaId='a'.repeat(24),ownerId='b'.repeat(24),customerId='c'.repeat(24),serviceId='d'.repeat(24);

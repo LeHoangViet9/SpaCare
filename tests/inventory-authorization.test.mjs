@@ -131,8 +131,8 @@ test('200 inventory leak, blank/loading response, login redirect and API bypass 
 
 test('manual stock API action rejects fresh STAFF/cashier role and inactive user inside transaction (no DB)',()=>{
  const source={};for(const key of ['PATH','Path','SystemRoot','SYSTEMROOT','WINDIR','TEMP','TMP'])if(process.env[key])source[key]=process.env[key];
- execFileSync(process.execPath,['--import','tsx',fileURLToPath(new URL('./inventory-write-auth-fixture.ts',import.meta.url))],{
-  cwd:fileURLToPath(new URL('../',import.meta.url)),env:{...source,NODE_ENV:'test',SPACARE_ENV:'test',SPACARE_TARGET_DATABASE:'spacare_test',MONGODB_URI:'mongodb://127.0.0.1:1/spacare_test'},stdio:'pipe',windowsHide:true,shell:false,timeout:15000
+ execFileSync(process.execPath,['--import','tsx','--experimental-test-module-mocks',fileURLToPath(new URL('./inventory-write-auth-fixture.ts',import.meta.url))],{
+  cwd:fileURLToPath(new URL('../',import.meta.url)),env:{...source,NODE_ENV:'test',SPACARE_ENV:'test',SPACARE_TARGET_DATABASE:'spacare_test',MONGODB_URI:''},stdio:'pipe',windowsHide:true,shell:false,timeout:15000
  });
 });
 

@@ -193,7 +193,7 @@ Cập nhật: 20/10/2026. Mô tả code `src/lib/models.ts` và `src/lib/operati
 | Spa | name: String; timezone: String, mặc định Asia/Ho_Chi_Minh | Không |
 | User | name, email, passwordHash: String; role: OWNER/STAFF; cashier: Boolean=false; active: Boolean=true | email unique toàn hệ thống |
 | Session | userId: ObjectId; tokenHash: String; expiresAt: Date | tokenHash unique; expiresAt TTL 0 |
-| LoginAttempt | key: String; count: Number; expiresAt: Date; không có spaId/timestamps chung | key unique; expiresAt TTL 0 |
+| LoginAttempt | key: String; count: Number; expiresAt: Date; không có spaId/timestamps chung | key unique; expiresAt TTL 0; phải được setup/kiểm tra tường minh trước khi dùng throttle đăng nhập |
 | Control | revision: Number=0 | spaId unique |
 | Customer | name: String bắt buộc; phone, notes: String | spaId + phone, **không unique** |
 | Service | name: String; price: tiền; duration: Number; active: Boolean=true | Không |

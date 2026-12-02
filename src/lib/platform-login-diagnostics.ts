@@ -1,7 +1,7 @@
 import { DatabaseUnavailableError } from './db';
 import { DomainError } from './rules';
 
-const stages = ['check_origin', 'connect_db', 'write_login_attempt', 'find_platform_admin', 'verify_password', 'create_platform_session'] as const;
+const stages = ['check_origin', 'connect_db', 'verify_login_attempt_indexes', 'write_login_attempt', 'find_platform_admin', 'verify_password', 'create_platform_session'] as const;
 export type PlatformLoginStage = typeof stages[number];
 
 // Translate only known values to constants. Never serialize an error, message,

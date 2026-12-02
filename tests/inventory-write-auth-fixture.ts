@@ -1,7 +1,9 @@
 import { Spa } from '../src/lib/models';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import {operate} from '../src/lib/operations';
+import {mock} from 'node:test';
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
+const {operate}=await import('../src/lib/operations');
 import {User,Control,Product,StockMovement,Idempotency,Audit} from '../src/lib/models';
 const initial={id:'a'.repeat(24),spaId:'b'.repeat(24),name:'Synthetic',role:'OWNER' as const,cashier:true};
 let cashier=false,active=true,revision=0;

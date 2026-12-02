@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import {mock} from 'node:test';
 import mongoose from 'mongoose';
 import {randomUUID} from 'node:crypto';
-import {operate} from '../src/lib/operations';
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
+const {operate}=await import('../src/lib/operations');
 import {allModels, Invoice, User, Control, Customer, CashEntry, Payment, Treatment, TreatmentUse, PackageTemplate, Service, Day, Audit} from '../src/lib/models';
 import {spaDay} from '../src/lib/rules';
 const id=()=>String(new mongoose.Types.ObjectId()),spaId=id(),owner=id(),customer=id(),service=id(),tech=id();

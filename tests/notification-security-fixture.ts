@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import {createECDH,randomBytes} from 'node:crypto';
 mock.module('next/headers',{namedExports:{cookies:async()=>({get:()=>({value:'fixture-session'})})}});
 mock.module('next/server',{namedExports:{after:()=>{}}});
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
 const closingChecks:any[]=[];const appointmentChecks:any[]=[];const dispatches:any[]=[];
 mock.module('../src/lib/notification-events',{namedExports:{
  queueClosingReminders:async(now:Date,spaId?:string)=>{closingChecks.push({now,spaId});return 0;},

@@ -1,5 +1,17 @@
 # Sửa Origin đăng nhập Vercel Preview
 
+## Phân biệt DOMAIN_REJECTED và lỗi Origin — 01/12/2026
+
+`src/lib/http.ts:failure` gán mã log `DOMAIN_REJECTED` cho mọi `DomainError`; `src/lib/rules.ts:ensure` ném loại lỗi này khi điều kiện sai. “Domain” ở đây là lớp lỗi ứng dụng/nghiệp vụ, không phải kiểm tra tên miền Internet, miền email hoặc tenant. Mã này không đủ để xác định nguyên nhân; phải đọc cùng status và action/stage.
+
+Trong `POST /api/auth/login`, Origin sai gây 403 ở `loginValidation`, trước DB. Log 401 với `action=loginPassword` chỉ đến `ensure(user && valid, ..., 401)`: query không tìm được user `active=true` theo email/điện thoại chuẩn hóa, hoặc password không khớp hash được đọc (user thiếu dùng dummy hash). Không thể phân biệt user thiếu, inactive và sai mật khẩu chỉ từ phản hồi/log này; giữ thông báo chung để không lộ sự tồn tại tài khoản. Email chỉ kiểm cú pháp/chuẩn hóa, không có allowlist miền email; tenant được kiểm ở `loginSession` sau xác thực credential.
+
+Theo bằng chứng runtime người dùng cung cấp: request đã qua Origin và kết nối database `spacare_preview`, node `ac-gza5qso-shard-00-01.vufhaa2.mongodb.net`; reset ở `spacare_test` không thay credential trong database đó. Host/Referer Preview không tự cấp quyền Origin; guard vẫn chỉ so header Origin với allowlist từ server. Không cần sửa/giảm kiểm tra domain Preview cho log 401 ở loginPassword. Fix Origin ở `7df376f`; `1eec90c` bổ sung diagnostic database và đã chứa fix đó trong lịch sử.
+
+Bước vận hành tiếp theo, chỉ sau khi có yêu cầu riêng cho phép: xác minh node thuộc cluster staging và đúng database `spacare_preview`, rồi kiểm tra chỉ đọc tài khoản `owner.preview@example.com` có tồn tại/active và thuộc spa hợp lệ. Đăng nhập bằng credential tương ứng ở database đó; nếu thiếu/sai credential, dùng quy trình tạo/reset riêng đã khóa đúng host/database/email, không dùng script khóa `spacare_test`. Chưa có kiểm tra DB thật trong lượt điều tra local này, nên không khẳng định tài khoản cụ thể đang thiếu, inactive hay nhập sai password. Không reset hoặc tạo tài khoản để thử suy đoán.
+
+Kiểm thử model doubles tại `tests/staff-login-fixture.ts` tái hiện login Preview hợp lệ thành công, sai password/user thiếu/inactive cùng 401/loginPassword/DOMAIN_REJECTED, nguồn ngoài cùng Host/Referer Preview bị chặn 403/loginValidation trước DB; Production từ chối origin Preview nhưng vẫn chấp nhận APP_ORIGIN. Không sửa handler/guard hoặc cấu hình triển khai.
+
 ## Log tạm xác minh database thực tế — 01/12/2026
 
 `src/lib/db.ts` chỉ khi `VERCEL_ENV=preview`, sau khi `mongoose.connect` thành công, ghi một dòng JSON chỉ có `hostname` từ `connection.host` và `database` từ `connection.db.databaseName`. Không đọc file env local để chẩn đoán, không parse/log URI, credentials hoặc request. Production/local và kết nối lỗi không sinh dòng này. Các request dùng chung lần kết nối đang chờ chỉ sinh một dòng; tái sử dụng kết nối đã mở không log lại. Lỗi log sink không làm hỏng kết nối.
