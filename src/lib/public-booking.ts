@@ -1,4 +1,4 @@
-import { assertSpaActive } from './tenant-state';
+import { assertSpaActive, publicSpaScope } from './tenant-state';
 import { CUSTOMER_ACCESS_NOTICE } from './customer-access';
 import mongoose from 'mongoose';
 import { createHash } from 'node:crypto';
@@ -27,14 +27,16 @@ export async function reservePublicBooking(raw: unknown, actor: Actor | null, ke
   const session = await mongoose.startSession();
   try {
     return await session.withTransaction(async () => {
+      const publicScope = await publicSpaScope(session);
+      ensure(publicScope.spaId, 'Spa chưa bật đặt lịch công khai.', 403);
+      const scope = { spaId: publicScope.spaId };
       const serviceIds = input.serviceIds || [input.serviceId!];
-      const service = await Service.findOne({ _id: serviceIds[0], active: true }).session(session);
+      const service = await Service.findOne({ _id: serviceIds[0], ...scope, active: true }).session(session);
       ensure(service, 'Dịch vụ không tồn tại hoặc đã ngừng cung cấp.', 404);
-      const scope = { spaId: service.spaId };
       // Serialize with internal appointment changes using the same guard.
       const guard = await Control.findOneAndUpdate(scope, { $inc: { revision: 1 } }, { session, returnDocument: 'after' });
-      await assertSpaActive(service.spaId, session);
-      ensure(await Spa.exists({ _id: service.spaId, publicEnabled: true }).session(session), 'Spa chưa bật đặt lịch công khai.', 403);
+      await assertSpaActive(scope.spaId, session);
+      ensure(await Spa.exists({ _id: scope.spaId, publicEnabled: true }).session(session), 'Spa chưa bật đặt lịch công khai.', 403);
       ensure(guard, 'Spa chưa sẵn sàng nhận lịch trực tuyến.', 503);
       const currentUser = actor ? await User.findOne({ ...scope, _id: actor.id, active: true }).session(session) : null;
       if (actor) ensure(currentUser, 'Tài khoản không hoạt động hoặc không thuộc spa này.', 403);

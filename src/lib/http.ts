@@ -3,10 +3,13 @@ import { DomainError } from './rules';
 import { ZodError } from 'zod';
 import { DatabaseUnavailableError } from './db';
 
+const isWriteFreezeError = (error: unknown): error is Error & { status: 503 } =>
+  error instanceof Error && error.name === 'WriteFreezeError' && (error as { status?: unknown }).status === 503;
+
 export function failure(error: unknown, context: LogContext = {}) {
   const id = context.requestId || requestId();
-  const status = error instanceof DatabaseUnavailableError ? 503 : error instanceof DomainError ? error.status : error instanceof ZodError ? 400 : (error as { code?: number })?.code === 11000 ? 409 : 500;
-  const code = error instanceof DatabaseUnavailableError ? error.code : error instanceof DomainError ? 'DOMAIN_REJECTED' : error instanceof ZodError ? 'VALIDATION_FAILED' : status === 409 ? 'DUPLICATE_KEY' : 'UNEXPECTED_ERROR';
+  const status = isWriteFreezeError(error) ? 503 : error instanceof DatabaseUnavailableError ? 503 : error instanceof DomainError ? error.status : error instanceof ZodError ? 400 : (error as { code?: number })?.code === 11000 ? 409 : 500;
+  const code = isWriteFreezeError(error) ? 'WRITE_FREEZE' : error instanceof DatabaseUnavailableError ? error.code : error instanceof DomainError ? 'DOMAIN_REJECTED' : error instanceof ZodError ? 'VALIDATION_FAILED' : status === 409 ? 'DUPLICATE_KEY' : 'UNEXPECTED_ERROR';
   log(status >= 500 ? 'error' : 'warn', 'request.failed', { ...context, requestId: id, status, code });
   if (error instanceof DatabaseUnavailableError && error.code === 'DB_CONFIG_INVALID') {
     try {
@@ -19,6 +22,12 @@ export function failure(error: unknown, context: LogContext = {}) {
 }
 
 function failureResponse(error: unknown) {
+  if (isWriteFreezeError(error)) {
+    return Response.json(
+      { error: 'Hệ thống đang tạm dừng ghi dữ liệu để bảo trì.', code: 'WRITE_FREEZE' },
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'Retry-After': '120' } },
+    );
+  }
   if (error instanceof DatabaseUnavailableError) {
     return Response.json(
       { error: error.message, code: error.code },

@@ -12,9 +12,11 @@ export async function spaIsActive(spaId: unknown, session?: ClientSession) {
 }
 
 // Legacy public URLs must never select an arbitrary tenant or aggregate all spas.
-export async function publicSpaScope() {
+export async function publicSpaScope(session?: ClientSession) {
   const id = process.env.PUBLIC_SPA_ID;
   if (!id || !/^[a-f\d]{24}$/i.test(id)) return { spaId: null };
-  const spa = await Spa.findOne({ _id: id, active: { $ne: false }, publicEnabled: true }).select('_id').lean();
+  const query = Spa.findOne({ _id: id, active: { $ne: false }, publicEnabled: true }).select('_id');
+  if (session) query.session(session);
+  const spa = await query.lean();
   return { spaId: spa?._id || null };
 }
