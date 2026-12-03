@@ -10,51 +10,117 @@ import {
   verifyConnectedMongoTopology,
 } from './mongo-target.js';
 
-let pending: Promise<typeof mongoose> | undefined;
-let pendingTarget: string | undefined;
-let connectedTarget: string | undefined;
-let activeGuard: ReturnType<typeof createMongoTopologyGuard> | undefined;
-let disconnectHooked = false;
-let previewDiagnosticLogged = false;
+const CONNECTION_STATE_SYMBOL = Symbol.for('spacare.db.connectionState');
+
+type ConnectionRuntimeState = {
+  pending?: Promise<typeof mongoose>;
+  pendingTarget?: string;
+  pendingEpoch?: number;
+  connectDriverPending?: Promise<unknown>;
+  reverifyPending?: Promise<typeof mongoose>;
+  reverifyTarget?: string;
+  reverifyEpoch?: number;
+  connectedTarget?: string;
+  activeGuard?: ReturnType<typeof createMongoTopologyGuard>;
+  disconnectPending?: Promise<void>;
+  disconnectEpoch: number;
+  disconnectHooked: boolean;
+  previewDiagnosticLogged: boolean;
+};
+
+function getConnectionState(): ConnectionRuntimeState {
+  const holder = (mongoose.connection ?? globalThis) as unknown as Record<symbol, ConnectionRuntimeState | undefined>;
+  let state = holder[CONNECTION_STATE_SYMBOL];
+  if (!state) {
+    state = {
+      disconnectEpoch: 0,
+      disconnectHooked: false,
+      previewDiagnosticLogged: false,
+    };
+    holder[CONNECTION_STATE_SYMBOL] = state;
+  }
+  return state;
+}
+
+function clearVerifiedState(state: ConnectionRuntimeState) {
+  state.connectedTarget = undefined;
+  state.activeGuard?.dispose();
+  state.activeGuard = undefined;
+  state.reverifyPending = undefined;
+  state.reverifyTarget = undefined;
+  state.reverifyEpoch = undefined;
+}
+
+function invalidateStalePending(state: ConnectionRuntimeState) {
+  if (state.pending && state.pendingEpoch !== state.disconnectEpoch) {
+    state.pending = undefined;
+    state.pendingTarget = undefined;
+    state.pendingEpoch = undefined;
+  }
+}
 
 export function getTopologyState() {
-  return activeGuard?.state ?? 'UNVERIFIED';
+  const state = getConnectionState();
+  if (state.disconnectPending || mongoose.connection?.readyState === 3) {
+    return 'UNVERIFIED';
+  }
+  return state.activeGuard?.state ?? 'UNVERIFIED';
 }
 
 export function assertTopologyVerified() {
-  if (!activeGuard) throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
-  activeGuard.assertVerified();
+  const state = getConnectionState();
+  if (state.disconnectPending || mongoose.connection?.readyState === 3 || !state.activeGuard) {
+    throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+  }
+  state.activeGuard.assertVerified();
 }
 
-function ensureMongooseHooks() {
+function ensureMongooseHooks(state: ConnectionRuntimeState) {
   installMongooseTopologyGuard(mongoose, assertTopologyVerified);
-  if (!disconnectHooked && typeof mongoose.connection?.on === 'function') {
-    disconnectHooked = true;
+  if (!state.disconnectHooked && typeof mongoose.connection?.on === 'function') {
+    state.disconnectHooked = true;
     mongoose.connection.on('disconnected', () => {
-      connectedTarget = undefined;
-      activeGuard?.dispose();
-      activeGuard = undefined;
+      state.disconnectEpoch++;
+      clearVerifiedState(state);
+      invalidateStalePending(state);
     });
   }
 }
 
-ensureMongooseHooks();
+ensureMongooseHooks(getConnectionState());
 
 async function verifyConnectedTopology(
+  state: ConnectionRuntimeState,
   connection: typeof mongoose.connection,
   target: ReturnType<typeof resolveMongoTarget>,
+  expectedEpoch: number,
 ) {
-  activeGuard = await verifyConnectedMongoTopology(connection, target, activeGuard);
+  const isCurrent = () => state.disconnectEpoch === expectedEpoch && !state.disconnectPending;
+  if (!isCurrent()) {
+    throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+  }
+  const existingGuard = state.activeGuard;
+  const verifiedGuard = await verifyConnectedMongoTopology(connection, target, existingGuard, isCurrent);
+  if (!isCurrent()) {
+    if (verifiedGuard !== existingGuard) {
+      verifiedGuard.dispose();
+    }
+    throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+  }
+  state.activeGuard = verifiedGuard;
 }
 
-function logPreviewDatabaseTarget(connection: typeof mongoose.connection) {
-  if (process.env.VERCEL_ENV !== 'preview' || !connection.db || previewDiagnosticLogged) return;
+function logPreviewDatabaseTarget(
+  state: ConnectionRuntimeState,
+  connection: typeof mongoose.connection,
+) {
+  if (process.env.VERCEL_ENV !== 'preview' || !connection.db || state.previewDiagnosticLogged) return;
   try {
     console.info(JSON.stringify({
       hostname: connection.host,
       database: connection.db.databaseName,
     }));
-    previewDiagnosticLogged = true;
+    state.previewDiagnosticLogged = true;
   } catch { /* Diagnostics must not fail a successful connection. */ }
 }
 
@@ -87,8 +153,73 @@ function configInvalidError(diagnostic: {
   return error;
 }
 
+function mapVerificationError(
+  error: unknown,
+  defaultStage: DatabaseDiagnosticStage,
+  readyState: number | undefined,
+): DatabaseUnavailableError {
+  if (error instanceof MongoTopologyError) {
+    return configInvalidError({
+      diagnosticCode: error.code,
+      stage: 'topology',
+      exceptionName: 'MongoTopologyError',
+      readyState,
+    });
+  }
+  if (error instanceof MongoTargetConfigError) {
+    return configInvalidError({
+      diagnosticCode: error.code,
+      stage: error.code === 'CONNECTION_TARGET_CHANGED' ? 'pre_connect' : 'post_connect',
+      exceptionName: 'MongoTargetConfigError',
+      readyState,
+    });
+  }
+  return configInvalidError({
+    diagnosticCode: defaultStage === 'topology' ? 'TOPOLOGY_UNVERIFIED' : 'CONNECTED_TARGET_MISMATCH',
+    stage: defaultStage,
+    exceptionName: 'Error',
+    readyState,
+  });
+}
+
+async function performDisconnect(
+  state: ConnectionRuntimeState,
+  options: { expectedEpoch?: number; force?: boolean } = {},
+): Promise<void> {
+  if (
+    options.expectedEpoch !== undefined
+    && state.disconnectEpoch !== options.expectedEpoch
+  ) {
+    return;
+  }
+  if (state.disconnectPending) {
+    return state.disconnectPending;
+  }
+  const readyState = mongoose.connection.readyState;
+  if (readyState === 3 || (readyState === 0 && !options.force)) {
+    clearVerifiedState(state);
+    return;
+  }
+  let run!: Promise<void>;
+  run = (async () => {
+    try {
+      await mongoose.disconnect().catch(() => {});
+    } finally {
+      state.disconnectEpoch++;
+      clearVerifiedState(state);
+      invalidateStalePending(state);
+      if (state.disconnectPending === run) {
+        state.disconnectPending = undefined;
+      }
+    }
+  })();
+  state.disconnectPending = run;
+  return run;
+}
+
 export async function connect() {
-  ensureMongooseHooks();
+  const state = getConnectionState();
+  ensureMongooseHooks(state);
   let target: ReturnType<typeof resolveMongoTarget>;
   try {
     target = resolveMongoTarget(process.env);
@@ -103,51 +234,32 @@ export async function connect() {
       readyState: mongoose.connection.readyState,
     });
   }
-  if (mongoose.connection.readyState === 1) {
-    let stage: DatabaseDiagnosticStage = 'post_connect';
-    try {
-      if (connectedTarget !== target.fingerprint) {
-        stage = 'pre_connect';
-        throw new MongoTargetConfigError('CONNECTION_TARGET_CHANGED');
-      }
-      if (activeGuard?.targetFingerprint === target.fingerprint && activeGuard.state === 'VERIFIED') {
-        assertConnectedMongoTarget(mongoose.connection, target);
-      } else {
-        stage = 'topology';
-        await verifyConnectedTopology(mongoose.connection, target);
-      }
-    } catch (error) {
-      const stateBeforeDisconnect = mongoose.connection.readyState;
-      await mongoose.disconnect().catch(() => {});
-      connectedTarget = undefined;
-      if (error instanceof MongoTopologyError) {
-        throw configInvalidError({
-          diagnosticCode: error.code,
-          stage: 'topology',
-          exceptionName: 'MongoTopologyError',
-          readyState: stateBeforeDisconnect,
-        });
-      }
-      if (error instanceof MongoTargetConfigError) {
-        throw configInvalidError({
-          diagnosticCode: error.code,
-          stage: error.code === 'CONNECTION_TARGET_CHANGED' ? 'pre_connect' : 'post_connect',
-          exceptionName: 'MongoTargetConfigError',
-          readyState: stateBeforeDisconnect,
-        });
-      }
+
+  const assertNotDisconnecting = () => {
+    if (mongoose.connection.readyState === 3 || state.disconnectPending) {
       throw configInvalidError({
-        diagnosticCode: stage === 'topology' ? 'TOPOLOGY_UNVERIFIED' : 'CONNECTED_TARGET_MISMATCH',
-        stage,
-        exceptionName: 'Error',
-        readyState: stateBeforeDisconnect,
+        diagnosticCode: 'CONNECTION_STATE_INVALID',
+        stage: 'pre_connect',
+        exceptionName: 'DatabaseUnavailableError',
+        readyState: mongoose.connection.readyState,
       });
     }
-    logPreviewDatabaseTarget(mongoose.connection);
-    return mongoose;
+  };
+
+  assertNotDisconnecting();
+  invalidateStalePending(state);
+
+  // If a prior disconnect invalidated state.pending while mongoose.connect() itself is still in flight,
+  // wait for that driver call to settle before starting a new one so mongoose.connect() never overlaps.
+  while (!state.pending && state.connectDriverPending) {
+    await state.connectDriverPending.catch(() => {});
+    assertNotDisconnecting();
+    invalidateStalePending(state);
   }
-  if (pending) {
-    if (pendingTarget !== target.fingerprint) {
+
+  // Check in-flight connect before readyState === 1: readyState can flip to 1 before connectedTarget is committed.
+  if (state.pending && state.pendingEpoch === state.disconnectEpoch) {
+    if (state.pendingTarget !== target.fingerprint) {
       throw configInvalidError({
         diagnosticCode: 'CONNECTION_PENDING_MISMATCH',
         stage: 'connecting',
@@ -155,7 +267,74 @@ export async function connect() {
         readyState: mongoose.connection.readyState,
       });
     }
-    return pending;
+    return state.pending;
+  }
+  if (mongoose.connection.readyState === 1) {
+    if (state.connectedTarget !== target.fingerprint) {
+      const stateBeforeDisconnect = mongoose.connection.readyState;
+      await performDisconnect(state, { expectedEpoch: state.disconnectEpoch });
+      throw configInvalidError({
+        diagnosticCode: 'CONNECTION_TARGET_CHANGED',
+        stage: 'pre_connect',
+        exceptionName: 'MongoTargetConfigError',
+        readyState: stateBeforeDisconnect,
+      });
+    }
+    if (state.activeGuard?.targetFingerprint === target.fingerprint && state.activeGuard.state === 'VERIFIED') {
+      try {
+        assertConnectedMongoTarget(mongoose.connection, target);
+      } catch (error) {
+        const stateBeforeDisconnect = mongoose.connection.readyState;
+        await performDisconnect(state, { expectedEpoch: state.disconnectEpoch });
+        throw mapVerificationError(error, 'post_connect', stateBeforeDisconnect);
+      }
+      logPreviewDatabaseTarget(state, mongoose.connection);
+      return mongoose;
+    }
+    if (state.reverifyPending && state.reverifyEpoch === state.disconnectEpoch) {
+      if (state.reverifyTarget !== target.fingerprint) {
+        throw configInvalidError({
+          diagnosticCode: 'CONNECTION_PENDING_MISMATCH',
+          stage: 'connecting',
+          exceptionName: 'DatabaseUnavailableError',
+          readyState: mongoose.connection.readyState,
+        });
+      }
+      return state.reverifyPending;
+    }
+    const startEpoch = state.disconnectEpoch;
+    state.reverifyTarget = target.fingerprint;
+    state.reverifyEpoch = startEpoch;
+    let currentReverify!: Promise<typeof mongoose>;
+    currentReverify = (async () => {
+      let stage: DatabaseDiagnosticStage = 'post_connect';
+      try {
+        assertConnectedMongoTarget(mongoose.connection, target);
+        stage = 'topology';
+        await verifyConnectedTopology(state, mongoose.connection, target, startEpoch);
+        if (
+          state.disconnectEpoch !== startEpoch
+          || state.disconnectPending
+          || mongoose.connection.readyState !== 1
+        ) {
+          throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+        }
+        logPreviewDatabaseTarget(state, mongoose.connection);
+        return mongoose;
+      } catch (error) {
+        const stateBeforeDisconnect = mongoose.connection.readyState;
+        await performDisconnect(state, { expectedEpoch: startEpoch });
+        throw mapVerificationError(error, stage, stateBeforeDisconnect);
+      } finally {
+        if (state.reverifyPending === currentReverify) {
+          state.reverifyPending = undefined;
+          state.reverifyTarget = undefined;
+          state.reverifyEpoch = undefined;
+        }
+      }
+    })();
+    state.reverifyPending = currentReverify;
+    return currentReverify;
   }
   if (mongoose.connection.readyState !== 0) {
     throw configInvalidError({
@@ -165,44 +344,51 @@ export async function connect() {
       readyState: mongoose.connection.readyState,
     });
   }
-  connectedTarget = undefined;
-  activeGuard?.dispose();
-  activeGuard = createMongoTopologyGuard(target);
-  pendingTarget = target.fingerprint;
+  clearVerifiedState(state);
+  state.activeGuard = createMongoTopologyGuard(target);
+  const startEpoch = state.disconnectEpoch;
+  state.pendingTarget = target.fingerprint;
+  state.pendingEpoch = startEpoch;
   let stateAtFailure: number | undefined;
-  pending = mongoose
-    .connect(target.uri, { serverSelectionTimeoutMS: 8000, autoIndex: false })
+  const driverConnect = mongoose.connect(target.uri, { serverSelectionTimeoutMS: 8000, autoIndex: false });
+  state.connectDriverPending = driverConnect;
+  driverConnect.then(
+    () => { if (state.connectDriverPending === driverConnect) state.connectDriverPending = undefined; },
+    () => { if (state.connectDriverPending === driverConnect) state.connectDriverPending = undefined; },
+  );
+  const currentPending = driverConnect
     .then(async client => {
       try {
-        await verifyConnectedTopology(client.connection, target);
+        const targetConnection = client?.connection ?? mongoose.connection;
+        await verifyConnectedTopology(state, targetConnection, target, startEpoch);
+        if (
+          state.disconnectEpoch !== startEpoch
+          || state.disconnectPending
+          || mongoose.connection.readyState === 3
+        ) {
+          throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+        }
+        state.connectedTarget = target.fingerprint;
+        logPreviewDatabaseTarget(state, targetConnection);
+        return client;
       } catch (error) {
         stateAtFailure = typeof client?.connection?.readyState === 'number'
           ? client.connection.readyState
           : mongoose.connection.readyState;
-        await mongoose.disconnect().catch(() => {});
+        const disconnectedAlready = state.disconnectEpoch !== startEpoch
+          || Boolean(state.disconnectPending)
+          || mongoose.connection.readyState === 3;
+        await performDisconnect(state, { expectedEpoch: startEpoch, force: !disconnectedAlready });
         if (error instanceof MongoTopologyError || error instanceof MongoTargetConfigError) throw error;
         throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
       }
-      connectedTarget = target.fingerprint;
-      logPreviewDatabaseTarget(client.connection);
-      return client;
     })
     .catch(e => {
-      if (e instanceof MongoTopologyError) {
-        throw configInvalidError({
-          diagnosticCode: e.code,
-          stage: 'topology',
-          exceptionName: 'MongoTopologyError',
-          readyState: stateAtFailure ?? mongoose.connection.readyState,
-        });
+      if (e instanceof MongoTopologyError || e instanceof MongoTargetConfigError) {
+        throw mapVerificationError(e, 'topology', stateAtFailure ?? mongoose.connection.readyState);
       }
-      if (e instanceof MongoTargetConfigError) {
-        throw configInvalidError({
-          diagnosticCode: e.code,
-          stage: 'post_connect',
-          exceptionName: 'MongoTargetConfigError',
-          readyState: stateAtFailure ?? mongoose.connection.readyState,
-        });
+      if (state.disconnectEpoch === startEpoch) {
+        clearVerifiedState(state);
       }
       const code = databaseErrorCode(e);
       if (code === 'DB_CONFIG_INVALID') {
@@ -217,8 +403,12 @@ export async function connect() {
     })
     .finally(() => {
       // A settled promise is not proof of a live connection after a disconnect.
-      pending = undefined;
-      pendingTarget = undefined;
+      if (state.pending === currentPending) {
+        state.pending = undefined;
+        state.pendingTarget = undefined;
+        state.pendingEpoch = undefined;
+      }
     });
-  return pending;
+  state.pending = currentPending;
+  return currentPending;
 }

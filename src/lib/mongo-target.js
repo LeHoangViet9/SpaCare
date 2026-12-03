@@ -411,8 +411,15 @@ export function createMongoTopologyGuard(target) {
         return;
       }
       if (state === 'VERIFIED') {
-        // Any topology change after verification locks the connection until re-verified.
-        lock('TOPOLOGY_LOCKED');
+        const evaluation = evaluateMongoTopology(description, target);
+        if (evaluation.status === 'VERIFIED') {
+          return;
+        }
+        // Keep TOPOLOGY_LOCKED on transient/primary-loss transitions; surface explicit rejection codes.
+        const lockCode = evaluation.status === 'PENDING' || evaluation.code === 'TOPOLOGY_PRIMARY_REQUIRED'
+          ? 'TOPOLOGY_LOCKED'
+          : (evaluation.code || 'TOPOLOGY_LOCKED');
+        lock(lockCode);
       }
     };
     const onClosed = () => {
@@ -530,8 +537,8 @@ export function createMongoTopologyGuard(target) {
   };
 }
 
-const GUARD_INSTALLED = Symbol('spacareMongooseTopologyGuardInstalled');
-const MODEL_GUARDED = Symbol('spacareModelTopologyGuarded');
+const GUARD_INSTALLED = Symbol.for('spacare.mongooseTopologyGuardInstalled');
+const MODEL_GUARDED = Symbol.for('spacare.modelTopologyGuarded');
 
 export function installMongooseTopologyGuard(mongooseInstance, assertVerified) {
   if (!mongooseInstance || mongooseInstance[GUARD_INSTALLED]) return;
@@ -612,7 +619,7 @@ export function installMongooseTopologyGuard(mongooseInstance, assertVerified) {
   }
 }
 
-export async function verifyConnectedMongoTopology(connection, target, existingGuard) {
+export async function verifyConnectedMongoTopology(connection, target, existingGuard, isCurrent = () => true) {
   assertConnectedMongoTarget(connection, target);
   if (!connection?.db || typeof connection.db.admin !== 'function') {
     throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
@@ -621,6 +628,9 @@ export async function verifyConnectedMongoTopology(connection, target, existingG
   try {
     hello = await connection.db.admin().command({ hello: 1 });
   } catch {
+    throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+  }
+  if (!isCurrent()) {
     throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
   }
   let guard = existingGuard;
