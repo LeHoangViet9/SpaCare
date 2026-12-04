@@ -10,9 +10,21 @@ const rejected = (env, code) => assert.throws(
 );
 
 test('integration guard accepts only the audited local replica-set target', () => {
+  assert.equal(INTEGRATION_ENV.SPACARE_MONGODB_REPLICA_SET, 'rs0');
   const target = assertIntegrationEnvironment(valid());
   assert.deepEqual({ host: target.host, port: target.port, database: target.database, replicaSet: target.replicaSet },
     { host: '127.0.0.1', port: 27019, database: 'spacare_test', replicaSet: 'rs0' });
+
+  const previousReplicaSet = process.env.SPACARE_MONGODB_REPLICA_SET;
+  try {
+    process.env.SPACARE_MONGODB_REPLICA_SET = 'atlas-oqy7j0-shard-0';
+    const mergedEnv = { ...process.env, ...INTEGRATION_ENV };
+    assert.equal(mergedEnv.SPACARE_MONGODB_REPLICA_SET, 'rs0');
+    assert.equal(assertIntegrationEnvironment(mergedEnv).replicaSet, 'rs0');
+  } finally {
+    if (previousReplicaSet === undefined) delete process.env.SPACARE_MONGODB_REPLICA_SET;
+    else process.env.SPACARE_MONGODB_REPLICA_SET = previousReplicaSet;
+  }
 });
 
 test('integration guard rejects unsafe MongoDB targets and environments', async t => {
@@ -23,6 +35,8 @@ test('integration guard rejects unsafe MongoDB targets and environments', async 
   await t.test('original checkout isolation marker', () => rejected({ ...valid(), SPACARE_INTEGRATION_ISOLATED: 'local-rs0' }, 'ENV_INVALID'));
   await t.test('wrong database', () => rejected({ ...valid(), MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_dev?replicaSet=rs0&directConnection=true' }, 'DATABASE_REJECTED'));
   await t.test('wrong replica set', () => rejected({ ...valid(), MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=other&directConnection=true' }, 'REPLICA_SET_REJECTED'));
+  await t.test('wrong replica set env', () => rejected({ ...valid(), SPACARE_MONGODB_REPLICA_SET: 'atlas-oqy7j0-shard-0' }, 'ENV_INVALID'));
+  await t.test('missing replica set env', () => { const env = valid(); delete env.SPACARE_MONGODB_REPLICA_SET; rejected(env, 'ENV_MISSING'); });
   await t.test('missing directConnection', () => rejected({ ...valid(), MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0' }, 'DIRECT_CONNECTION_REQUIRED'));
   await t.test('directConnection false', () => rejected({ ...valid(), MONGODB_URI: 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=false' }, 'DIRECT_CONNECTION_REQUIRED'));
   await t.test('credentials', () => rejected({ ...valid(), MONGODB_URI: 'mongodb://user:secret@127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true' }, 'CREDENTIALS_REJECTED'));

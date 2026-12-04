@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import mongoose from 'mongoose';
-import {MongoTopologyError,resolveMongoTarget,verifyMongoClientTopology} from '../src/lib/mongo-target.js';
+import {createManagedMongoClient,MongoTopologyError,resolveMongoTarget} from '../src/lib/mongo-target.js';
 
 export function createLiveBackupDependencies({
   createClient = uri => new mongoose.mongo.MongoClient(uri, {serverSelectionTimeoutMS: 8000}),
@@ -18,13 +18,20 @@ export function createLiveBackupDependencies({
     spawnImpl,
     async verifyTopology(target) {
       const client = createClient(target.uri);
-      let guard;
+      const managed = createManagedMongoClient(client, target, {timeoutMs});
+      let primaryError;
       try {
-        guard = await verifyMongoClientTopology(client, target, {timeoutMs});
-        guard.assertVerified();
+        await managed.verify();
+        managed.assertVerified();
+      } catch (error) {
+        primaryError = error;
+        throw error;
       } finally {
-        guard?.dispose();
-        await client.close?.().catch(() => {});
+        try {
+          await managed.close();
+        } catch (cleanupError) {
+          if (!primaryError) throw cleanupError;
+        }
       }
     },
   };

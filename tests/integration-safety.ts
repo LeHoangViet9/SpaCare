@@ -13,6 +13,7 @@ const REQUIRED_ENV = {
   NODE_ENV: 'test',
   SPACARE_ENV: 'integration',
   SPACARE_TARGET_DATABASE: EXPECTED.database,
+  SPACARE_MONGODB_REPLICA_SET: EXPECTED.replicaSet,
   SPACARE_INTEGRATION_ISOLATED: 'platform-spa-admin-local-rs0',
 } as const;
 

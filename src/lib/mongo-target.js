@@ -24,11 +24,420 @@ const TOPOLOGY_ERROR_MESSAGES = {
   TOPOLOGY_CLOSED: 'MongoDB topology closed before or after verification.',
 };
 
+const MAX_CAUSE_DEPTH = 4;
+const MAX_CAUSE_NODES = 6;
+const MAX_ERROR_LABELS = 5;
+const MAX_ERROR_LABELS_SCANNED = 20;
+const MAX_STRING_LEN = 64;
+const FAILURE_STAGE = Symbol('spacareTopologyFailureStage');
+
+const ALLOWED_DIAGNOSTIC_STAGES = new Set(['connect', 'topology_watch', 'hello']);
+const ALLOWED_GUARD_CODES = new Set([
+  ...Object.keys(TOPOLOGY_ERROR_MESSAGES),
+  'PRE_CONNECT_CONFIG_INVALID',
+  'PRE_CONNECT_SPACARE_ENV_INVALID',
+  'PRE_CONNECT_VERCEL_ENV_INVALID',
+  'PRE_CONNECT_PRODUCTION_HOSTS_INVALID',
+  'PRE_CONNECT_ALLOWLIST_INVALID',
+  'PRE_CONNECT_ALLOWLIST_TARGET_MISSING',
+  'PRE_CONNECT_DATABASE_MISMATCH',
+  'PRE_CONNECT_PRODUCTION_ALLOWLIST_INVALID',
+  'PRE_CONNECT_URI_INVALID',
+  'PRE_CONNECT_URI_DATABASE_MISMATCH',
+  'PRE_CONNECT_REPLICA_SET_CONFIG_MISMATCH',
+  'PRE_CONNECT_URI_HOST_PRODUCTION_REJECTED',
+  'PRE_CONNECT_URI_HOST_NOT_ALLOWED',
+]);
+const MONGO_SERVER_ERROR_CLASSES = new Set(['MongoServerError', 'MongoWriteConcernError']);
+const MONGO_DRIVER_ERROR_CLASSES = new Set([
+  ...MONGO_SERVER_ERROR_CLASSES,
+  'MongoServerSelectionError',
+  'MongoNetworkError',
+  'MongoNetworkTimeoutError',
+  'MongoOperationTimeoutError',
+  'MongoAPIError',
+  'MongoCompatibilityError',
+  'MongoDriverError',
+  'MongoExpiredSessionError',
+  'MongoInvalidArgumentError',
+  'MongoMissingCredentialsError',
+  'MongoMissingDependencyError',
+  'MongoNotConnectedError',
+  'MongoParseError',
+  'MongoRuntimeError',
+  'MongoServerClosedError',
+  'MongoSystemError',
+  'MongoTopologyClosedError',
+]);
+const ALLOWED_ERROR_CLASSES = new Set([
+  'MongoTopologyError',
+  'MongoTargetConfigError',
+  ...MONGO_DRIVER_ERROR_CLASSES,
+  'Error',
+  'TypeError',
+  'RangeError',
+  'AggregateError',
+  'AbortError',
+  'TimeoutError',
+  'SystemError',
+  'DOMException',
+]);
+const ALLOWED_SYSTEM_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'ESOCKETTIMEDOUT',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'EAI_NONAME',
+  'ENODATA',
+  'EREFUSED',
+  'ESERVFAIL',
+  'EBADRESP',
+  'EFORMERR',
+  'ENOTIMP',
+  'ETIMEOUT',
+  'ECANCELED',
+  'EPIPE',
+  'EACCES',
+  'EPERM',
+  'ABORT_ERR',
+  'ERR_DNS_SET_SERVERS_FAILED',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_TLS_HANDSHAKE_TIMEOUT',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+  'ERR_SOCKET_CLOSED',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+]);
+const ALLOWED_MONGO_SERVER_CODES = new Set([
+  6, 7, 11, 13, 18, 50, 89, 91, 189, 211, 8000, 10107, 11600, 11602, 13435, 13436,
+]);
+const ALLOWED_MONGO_CODE_NAMES = new Set([
+  'AuthenticationFailed',
+  'Unauthorized',
+  'HostUnreachable',
+  'HostNotFound',
+  'NetworkTimeout',
+  'MaxTimeMSExpired',
+  'NotWritablePrimary',
+  'NotPrimaryNoSecondaryOk',
+  'NotPrimaryOrSecondary',
+  'PrimarySteppedDown',
+  'ShutdownInProgress',
+  'InterruptedAtShutdown',
+  'InterruptedDueToReplStateChange',
+  'InternalError',
+  'CommandNotFound',
+  'MechanismUnavailable',
+  'BadValue',
+  'AtlasError',
+]);
+const ALLOWED_SYSCALLS = new Set([
+  'querySrv',
+  'queryTxt',
+  'resolveSrv',
+  'resolveTxt',
+  'getaddrinfo',
+  'connect',
+  'tlsConnect',
+  'read',
+  'write',
+]);
+const ALLOWED_ERROR_LABELS = new Set([
+  'HandshakeError',
+  'ResetPool',
+  'RetryableReadError',
+  'RetryableWriteError',
+  'NetworkError',
+  'TransientTransactionError',
+  'UnknownTransactionCommitResult',
+  'InterruptInUseConnections',
+  'PoolRequestedRetry',
+  'NoWritesPerformed',
+  'SystemOverloadedError',
+  'RetryableError',
+]);
+
+function safeRead(obj, key) {
+  try {
+    return obj?.[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function safeReadConstructorName(obj) {
+  try {
+    return obj?.constructor?.name;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeInstanceOf(value, Ctor) {
+  try {
+    return value instanceof Ctor;
+  } catch {
+    return false;
+  }
+}
+
+function safeIsArray(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function safeArrayLength(arr) {
+  try {
+    return typeof arr?.length === 'number' && arr.length >= 0 ? arr.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function safeReadArrayItem(arr, index) {
+  try {
+    return arr[index];
+  } catch {
+    return undefined;
+  }
+}
+
+function pickAllowedString(value, allowlist) {
+  return typeof value === 'string' && value.length <= MAX_STRING_LEN && allowlist.has(value)
+    ? value
+    : undefined;
+}
+
+function classifyErrorClass(error) {
+  const propName = pickAllowedString(safeRead(error, 'name'), ALLOWED_ERROR_CLASSES);
+  const ctorName = pickAllowedString(safeReadConstructorName(error), ALLOWED_ERROR_CLASSES);
+  if (propName && propName !== 'Error') return propName;
+  if (ctorName) return ctorName;
+  if (propName) return propName;
+  return 'UnknownError';
+}
+
+function collectSafeErrorLabels(error, errorClass) {
+  if (!MONGO_DRIVER_ERROR_CLASSES.has(errorClass)) return undefined;
+  const labels = [];
+  const labelSet = safeRead(error, 'errorLabelSet');
+  if (safeInstanceOf(labelSet, Set)) {
+    try {
+      const iterator = Set.prototype.values.call(labelSet);
+      for (let scanned = 0; scanned < MAX_ERROR_LABELS_SCANNED; scanned++) {
+        const next = iterator.next();
+        if (next.done) break;
+        const allowed = pickAllowedString(next.value, ALLOWED_ERROR_LABELS);
+        if (allowed && !labels.includes(allowed)) {
+          labels.push(allowed);
+          if (labels.length >= MAX_ERROR_LABELS) break;
+        }
+      }
+    } catch {
+      // Keep valid labels already collected before iterator failure.
+    }
+    return labels.length > 0 ? labels : undefined;
+  }
+
+  const labelArray = safeRead(error, 'errorLabels');
+  if (safeIsArray(labelArray)) {
+    const len = Math.min(safeArrayLength(labelArray), MAX_ERROR_LABELS_SCANNED);
+    for (let i = 0; i < len; i++) {
+      const allowed = pickAllowedString(safeReadArrayItem(labelArray, i), ALLOWED_ERROR_LABELS);
+      if (allowed && !labels.includes(allowed)) {
+        labels.push(allowed);
+        if (labels.length >= MAX_ERROR_LABELS) break;
+      }
+    }
+  }
+  return labels.length > 0 ? labels : undefined;
+}
+
+function sanitizeCauseEntry(rawEntry) {
+  if (!rawEntry || typeof rawEntry !== 'object') return null;
+  const rawDepth = safeRead(rawEntry, 'depth');
+  const depth = Number.isInteger(rawDepth) && rawDepth >= 0 && rawDepth <= MAX_CAUSE_DEPTH
+    ? rawDepth
+    : null;
+  if (depth === null) return null;
+  const rawClass = safeRead(rawEntry, 'errorClass');
+  const errorClass = rawClass === 'UnknownError'
+    ? 'UnknownError'
+    : (pickAllowedString(rawClass, ALLOWED_ERROR_CLASSES) || 'UnknownError');
+  const entry = { depth, errorClass };
+
+  if (errorClass === 'MongoTopologyError' || errorClass === 'MongoTargetConfigError') {
+    const guardCode = pickAllowedString(safeRead(rawEntry, 'guardCode'), ALLOWED_GUARD_CODES);
+    if (guardCode) entry.guardCode = guardCode;
+  }
+
+  const systemCode = pickAllowedString(safeRead(rawEntry, 'systemCode'), ALLOWED_SYSTEM_CODES);
+  if (systemCode) entry.systemCode = systemCode;
+
+  const isMongoServer = MONGO_SERVER_ERROR_CLASSES.has(errorClass);
+  const rawServerCode = safeRead(rawEntry, 'serverCode');
+  if (isMongoServer && Number.isInteger(rawServerCode) && ALLOWED_MONGO_SERVER_CODES.has(rawServerCode)) {
+    entry.serverCode = rawServerCode;
+  }
+  if (isMongoServer) {
+    const codeName = pickAllowedString(safeRead(rawEntry, 'codeName'), ALLOWED_MONGO_CODE_NAMES);
+    if (codeName) entry.codeName = codeName;
+  }
+
+  const syscall = pickAllowedString(safeRead(rawEntry, 'syscall'), ALLOWED_SYSCALLS);
+  if (syscall) entry.syscall = syscall;
+
+  const rawLabels = safeRead(rawEntry, 'errorLabels');
+  if (MONGO_DRIVER_ERROR_CLASSES.has(errorClass) && safeIsArray(rawLabels)) {
+    const labels = [];
+    const len = Math.min(safeArrayLength(rawLabels), MAX_ERROR_LABELS_SCANNED);
+    for (let i = 0; i < len; i++) {
+      const allowed = pickAllowedString(safeReadArrayItem(rawLabels, i), ALLOWED_ERROR_LABELS);
+      if (allowed && !labels.includes(allowed)) {
+        labels.push(allowed);
+        if (labels.length >= MAX_ERROR_LABELS) break;
+      }
+    }
+    if (labels.length > 0) entry.errorLabels = labels;
+  }
+
+  if (safeRead(rawEntry, 'unlistedCode') === true) {
+    entry.unlistedCode = true;
+  }
+  return entry;
+}
+
+function sanitizeTopologyDiagnostic(rawDiagnostic) {
+  try {
+    if (!rawDiagnostic || typeof rawDiagnostic !== 'object') return undefined;
+    const stage = pickAllowedString(safeRead(rawDiagnostic, 'stage'), ALLOWED_DIAGNOSTIC_STAGES);
+    const rawCauses = safeRead(rawDiagnostic, 'causes');
+    if (!stage || !safeIsArray(rawCauses)) return undefined;
+    const causes = [];
+    const len = Math.min(safeArrayLength(rawCauses), MAX_CAUSE_NODES);
+    for (let i = 0; i < len; i++) {
+      if (causes.length >= MAX_CAUSE_NODES) break;
+      const clean = sanitizeCauseEntry(safeReadArrayItem(rawCauses, i));
+      if (clean) causes.push(clean);
+    }
+    return { stage, causes };
+  } catch {
+    return undefined;
+  }
+}
+
+function buildTopologyDiagnostic(rootError, stage) {
+  const safeStage = pickAllowedString(stage, ALLOWED_DIAGNOSTIC_STAGES) || 'connect';
+  if (!rootError || typeof rootError !== 'object') {
+    return { stage: safeStage, causes: [] };
+  }
+  try {
+    const causes = [];
+    const seen = new Set();
+    const queue = [];
+
+    function enqueue(candidate, depth) {
+      if (causes.length + queue.length >= MAX_CAUSE_NODES) return false;
+      if (depth > MAX_CAUSE_DEPTH || !candidate || typeof candidate !== 'object' || seen.has(candidate)) {
+        return false;
+      }
+      seen.add(candidate);
+      queue.push({ error: candidate, depth });
+      return true;
+    }
+
+    enqueue(rootError, 0);
+
+    while (queue.length > 0 && causes.length < MAX_CAUSE_NODES) {
+      const { error, depth } = queue.shift();
+      if (!error || typeof error !== 'object' || depth > MAX_CAUSE_DEPTH) {
+        continue;
+      }
+
+      const errorClass = classifyErrorClass(error);
+      const node = { depth, errorClass };
+      const isGuardError = safeInstanceOf(error, MongoTopologyError) || safeInstanceOf(error, MongoTargetConfigError);
+      const isMongoServer = MONGO_SERVER_ERROR_CLASSES.has(errorClass);
+      const rawCode = safeRead(error, 'code');
+
+      if (isGuardError) {
+        const guardCode = pickAllowedString(rawCode, ALLOWED_GUARD_CODES);
+        if (guardCode) node.guardCode = guardCode;
+        else if (rawCode !== undefined) node.unlistedCode = true;
+      } else if (isMongoServer) {
+        if (typeof rawCode === 'number') {
+          if (Number.isInteger(rawCode) && ALLOWED_MONGO_SERVER_CODES.has(rawCode)) {
+            node.serverCode = rawCode;
+          } else {
+            node.unlistedCode = true;
+          }
+        } else if (typeof rawCode === 'string') {
+          const systemCode = pickAllowedString(rawCode, ALLOWED_SYSTEM_CODES);
+          if (systemCode) node.systemCode = systemCode;
+          else node.unlistedCode = true;
+        }
+        const codeName = pickAllowedString(safeRead(error, 'codeName'), ALLOWED_MONGO_CODE_NAMES);
+        if (codeName) node.codeName = codeName;
+      } else if (rawCode !== undefined) {
+        const systemCode = pickAllowedString(rawCode, ALLOWED_SYSTEM_CODES);
+        if (systemCode) node.systemCode = systemCode;
+        else node.unlistedCode = true;
+      }
+
+      const syscall = pickAllowedString(safeRead(error, 'syscall'), ALLOWED_SYSCALLS);
+      if (syscall) node.syscall = syscall;
+
+      const errorLabels = collectSafeErrorLabels(error, errorClass);
+      if (errorLabels) node.errorLabels = errorLabels;
+
+      causes.push(node);
+
+      if (depth < MAX_CAUSE_DEPTH) {
+        enqueue(safeRead(error, 'cause'), depth + 1);
+        const innerErrors = safeRead(error, 'errors');
+        if (safeIsArray(innerErrors)) {
+          const len = Math.min(safeArrayLength(innerErrors), MAX_CAUSE_NODES);
+          for (let i = 0; i < len; i++) {
+            if (causes.length + queue.length >= MAX_CAUSE_NODES) break;
+            enqueue(safeReadArrayItem(innerErrors, i), depth + 1);
+          }
+        }
+      }
+    }
+
+    return sanitizeTopologyDiagnostic({ stage: safeStage, causes }) || { stage: safeStage, causes: [] };
+  } catch {
+    return { stage: safeStage, causes: [] };
+  }
+}
+
+export function getMongoTopologyDiagnostic(error) {
+  if (!error || typeof error !== 'object') return undefined;
+  return sanitizeTopologyDiagnostic(safeRead(error, 'diagnostic'));
+}
+
 export class MongoTopologyError extends Error {
-  constructor(code = 'TOPOLOGY_UNVERIFIED') {
+  constructor(code = 'TOPOLOGY_UNVERIFIED', diagnostic = undefined) {
     super(TOPOLOGY_ERROR_MESSAGES[code] || 'MongoDB topology verification failed.');
     this.name = 'MongoTopologyError';
     this.code = code;
+    const sanitized = sanitizeTopologyDiagnostic(diagnostic);
+    if (sanitized) {
+      this.diagnostic = sanitized;
+    }
   }
 }
 
@@ -265,15 +674,16 @@ function collectDescriptionMembers(entries) {
   return [...members];
 }
 
-export function evaluateMongoTopology(description, target) {
+export function evaluateMongoTopology(description, target, { allowNoPrimaryPending = false } = {}) {
   if (!description || description.type === 'Unknown') {
     return { status: 'PENDING', code: 'TOPOLOGY_UNKNOWN' };
   }
   if (!target?.replicaSet) {
     return { status: 'REJECTED', code: 'TOPOLOGY_REPLICA_SET_REQUIRED' };
   }
+  const waitForPrimary = allowNoPrimaryPending && description.type === 'ReplicaSetNoPrimary';
   const allowSingleDirect = target.directConnection === true && description.type === 'Single';
-  if (description.type !== 'ReplicaSetWithPrimary' && !allowSingleDirect) {
+  if (description.type !== 'ReplicaSetWithPrimary' && !allowSingleDirect && !waitForPrimary) {
     return {
       status: 'REJECTED',
       code: description.type === 'ReplicaSetNoPrimary' ? 'TOPOLOGY_PRIMARY_REQUIRED' : 'TOPOLOGY_INVALID_TYPE',
@@ -285,12 +695,12 @@ export function evaluateMongoTopology(description, target) {
     : Array.isArray(description.servers)
       ? description.servers
       : Object.entries(description.servers || {});
-  if (!entries.length) {
+  if (!entries.length && !waitForPrimary) {
     return { status: 'REJECTED', code: 'TOPOLOGY_PRIMARY_REQUIRED' };
   }
 
   const primaries = entries.filter(([, server]) => server?.type === 'RSPrimary');
-  if (primaries.length !== 1) {
+  if (primaries.length !== 1 && !waitForPrimary) {
     return { status: 'REJECTED', code: 'TOPOLOGY_PRIMARY_REQUIRED' };
   }
 
@@ -305,8 +715,12 @@ export function evaluateMongoTopology(description, target) {
 
   const members = collectDescriptionMembers(entries);
   const memberError = checkTopologyMembers(members, target);
-  if (memberError) {
+  if (memberError && !(waitForPrimary && memberError === 'TOPOLOGY_PRIMARY_REQUIRED')) {
     return { status: 'REJECTED', code: memberError };
+  }
+
+  if (waitForPrimary) {
+    return { status: 'PENDING', code: 'TOPOLOGY_PRIMARY_REQUIRED' };
   }
 
   const [primaryAddress, primaryServer] = primaries[0];
@@ -364,6 +778,7 @@ export function createMongoTopologyGuard(target) {
   let lockedCode = 'TOPOLOGY_UNVERIFIED';
   let detachClient = () => {};
   let activeTimer;
+  let cancelPendingWatch = null;
 
   function lock(code = 'TOPOLOGY_LOCKED') {
     state = 'LOCKED';
@@ -453,10 +868,12 @@ export function createMongoTopologyGuard(target) {
 
     return new Promise((resolve, rejectWait) => {
       let settled = false;
+      let sawNoPrimary = false;
 
       const finishReject = code => {
         if (settled) return;
         settled = true;
+        cancelPendingWatch = null;
         if (activeTimer) {
           clearTimeout(activeTimer);
           activeTimer = undefined;
@@ -468,6 +885,7 @@ export function createMongoTopologyGuard(target) {
       const finishResolve = result => {
         if (settled) return;
         settled = true;
+        cancelPendingWatch = null;
         if (activeTimer) {
           clearTimeout(activeTimer);
           activeTimer = undefined;
@@ -484,7 +902,8 @@ export function createMongoTopologyGuard(target) {
           finishReject(closedCode);
           return;
         }
-        const evaluation = evaluateMongoTopology(description, target);
+        if (description?.type === 'ReplicaSetNoPrimary') sawNoPrimary = true;
+        const evaluation = evaluateMongoTopology(description, target, { allowNoPrimaryPending: true });
         if (evaluation.status === 'VERIFIED') {
           finishResolve(evaluation);
         } else if (evaluation.status === 'REJECTED') {
@@ -499,8 +918,10 @@ export function createMongoTopologyGuard(target) {
         if (settled) return;
       }
 
+      cancelPendingWatch = () => finishReject('TOPOLOGY_CLOSED');
+
       activeTimer = setTimeout(() => {
-        finishReject('TOPOLOGY_UNKNOWN_TIMEOUT');
+        finishReject(sawNoPrimary ? 'TOPOLOGY_PRIMARY_REQUIRED' : 'TOPOLOGY_UNKNOWN_TIMEOUT');
       }, timeoutMs);
     });
   }
@@ -511,6 +932,11 @@ export function createMongoTopologyGuard(target) {
       activeTimer = undefined;
     }
     detachClient();
+    if (cancelPendingWatch) {
+      const cancel = cancelPendingWatch;
+      cancelPendingWatch = null;
+      cancel();
+    }
     if (state === 'VERIFIED') {
       state = 'UNVERIFIED';
     }
@@ -644,24 +1070,530 @@ export async function verifyConnectedMongoTopology(connection, target, existingG
   return guard;
 }
 
-export async function verifyMongoClientTopology(client, target, { timeoutMs = 8000, initialDescription } = {}) {
+export async function verifyMongoClientTopology(
+  client,
+  target,
+  { timeoutMs = 8000, initialDescription, signal, onGuardCreated, runPendingOperation } = {},
+) {
+  if (signal?.aborted) {
+    throw new MongoTopologyError(
+      'TOPOLOGY_CLOSED',
+      buildTopologyDiagnostic(new MongoTopologyError('TOPOLOGY_CLOSED'), 'connect'),
+    );
+  }
+
+  let stage = 'connect';
+  let connectTimer;
+  let abortCleanup = () => {};
+  let guardTransferred = false;
+  const clearConnectTimer = () => {
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = undefined;
+    }
+  };
+
   const guard = createMongoTopologyGuard(target);
+  const abortPromise = signal
+    ? new Promise((_, rejectAbort) => {
+        if (signal.aborted) {
+          rejectAbort(new MongoTopologyError('TOPOLOGY_CLOSED'));
+          return;
+        }
+        const onAbort = () => {
+          clearConnectTimer();
+          rejectAbort(new MongoTopologyError('TOPOLOGY_CLOSED'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        abortCleanup = () => signal.removeEventListener('abort', onAbort);
+      })
+    : null;
+  abortPromise?.catch(() => {});
+
   try {
-    const watchPromise = guard.watchClient(client, { timeoutMs, initialDescription });
-    await Promise.race([
-      Promise.resolve(client.connect()).then(() => watchPromise),
-      watchPromise,
-    ]);
+    if (signal?.aborted) throw new MongoTopologyError('TOPOLOGY_CLOSED');
+
+    if (typeof onGuardCreated === 'function') {
+      onGuardCreated(guard);
+      guardTransferred = true;
+    }
+    if (signal?.aborted) throw new MongoTopologyError('TOPOLOGY_CLOSED');
+
+    const startWatch = () => guard.watchClient(client, { timeoutMs, initialDescription });
+    const watchPromise = typeof runPendingOperation === 'function'
+      ? runPendingOperation(startWatch)
+      : Promise.resolve().then(() => {
+          if (signal?.aborted) throw new MongoTopologyError('TOPOLOGY_CLOSED');
+          return startWatch();
+        });
+    const taggedWatch = watchPromise.catch(error => {
+      throw { [FAILURE_STAGE]: 'topology_watch', error };
+    });
+    const taggedConnect = new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new MongoTopologyError('TOPOLOGY_CLOSED'));
+        return;
+      }
+      connectTimer = setTimeout(
+        () => reject(new MongoTopologyError('TOPOLOGY_UNKNOWN_TIMEOUT')),
+        timeoutMs,
+      );
+      Promise.resolve()
+        .then(() => {
+          if (signal?.aborted) throw new MongoTopologyError('TOPOLOGY_CLOSED');
+          return client.connect();
+        })
+        .then(resolve, reject);
+    })
+      .catch(error => {
+        throw { [FAILURE_STAGE]: 'connect', error };
+      })
+      .finally(clearConnectTimer);
+    // Mark secondary branch rejection as handled so losing Promise.all / Promise.race never triggers UnhandledPromiseRejection.
+    const allStartup = Promise.all([taggedConnect, taggedWatch]);
+    taggedWatch.catch(() => {});
+    taggedConnect.catch(() => {});
+    allStartup.catch(() => {});
+
+    await (abortPromise ? Promise.race([allStartup, abortPromise]) : allStartup);
+    if (signal?.aborted) throw new MongoTopologyError('TOPOLOGY_CLOSED');
+
+    stage = 'hello';
     const db = client.db(target.database);
     if (!db || typeof db.admin !== 'function') {
       throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
     }
-    const hello = await db.admin().command({ hello: 1 });
+    const startHello = () => db.admin().command({ hello: 1 }, signal ? { signal } : undefined);
+    const helloPromise = typeof runPendingOperation === 'function'
+      ? runPendingOperation(startHello)
+      : Promise.resolve().then(() => {
+          if (signal?.aborted) throw new MongoTopologyError('TOPOLOGY_CLOSED');
+          return startHello();
+        });
+    helloPromise.catch(() => {});
+    const hello = await (abortPromise ? Promise.race([helloPromise, abortPromise]) : helloPromise);
+    if (signal?.aborted) throw new MongoTopologyError('TOPOLOGY_CLOSED');
+
     guard.verifyHello(hello, { db: { databaseName: db.databaseName ?? target.database } });
     return guard;
-  } catch (error) {
-    guard.dispose();
-    if (error instanceof MongoTopologyError || error instanceof MongoTargetConfigError) throw error;
-    throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+  } catch (caught) {
+    clearConnectTimer();
+    if (!guardTransferred) {
+      try {
+        await guard.dispose();
+      } catch {
+        // Cleanup failure must never mask the original verification error.
+      }
+    }
+    let failureStage = stage;
+    let rawError = caught;
+    try {
+      if (caught && typeof caught === 'object' && Object.prototype.hasOwnProperty.call(caught, FAILURE_STAGE)) {
+        failureStage = caught[FAILURE_STAGE];
+        rawError = caught.error;
+      }
+    } catch {
+      failureStage = stage;
+      rawError = caught;
+    }
+    if (safeInstanceOf(rawError, MongoTargetConfigError)) throw rawError;
+    const diagnostic = buildTopologyDiagnostic(rawError, failureStage);
+    if (safeInstanceOf(rawError, MongoTopologyError)) {
+      if (diagnostic && getMongoTopologyDiagnostic(rawError) === undefined) {
+        try {
+          Object.defineProperty(rawError, 'diagnostic', {
+            value: diagnostic,
+            configurable: true,
+            writable: true,
+            enumerable: true,
+          });
+        } catch {
+          // Preserve original MongoTopologyError instance even if non-extensible.
+        }
+      }
+      throw rawError;
+    }
+    throw new MongoTopologyError('TOPOLOGY_UNVERIFIED', diagnostic);
+  } finally {
+    clearConnectTimer();
+    abortCleanup();
   }
+}
+
+export class MongoCleanupIncompleteError extends Error {
+  constructor(code = 'CLEANUP_INCOMPLETE') {
+    super('MongoDB client cleanup did not reach quiescence.');
+    this.name = 'MongoCleanupIncompleteError';
+    this.code = code;
+  }
+}
+
+export function createManagedMongoClient(
+  client,
+  target,
+  { timeoutMs = 8000, shutdownTimeoutMs = 15000 } = {},
+) {
+  let phase = 'IDLE'; // IDLE | CONNECTING | VERIFYING | VERIFIED | CLOSING | CLOSE_INCOMPLETE | CLOSE_FAILED | CLOSED
+  let shutdownRequested = false;
+
+  let connectState = 'not_started'; // 'not_started' | 'pending' | 'settled'
+  let connectPromise = null;
+  const pendingOps = new Set();
+
+  let activeClosePromise = null;
+  let activeClientClosePromise = null;
+  let lateCleanupPromise = null;
+  let lateCleanupState = 'not_needed'; // 'not_needed' | 'pending' | 'succeeded' | 'failed'
+  let lateCleanupError = null;
+
+  let verifyAbortController = null;
+  let guard = null;
+  let guardDisposeState = 'not_needed'; // 'not_needed' | 'pending' | 'disposing' | 'disposed' | 'failed'
+  let guardDisposePromise = null;
+  let guardDisposeError = null;
+
+  let pass1CloseState = 'pending'; // 'pending' | 'succeeded' | 'failed'
+  let pass1CloseError = null;
+  let postSettleCloseState = 'not_needed'; // 'not_needed' | 'pending' | 'succeeded' | 'failed'
+  let postSettleCloseError = null;
+
+  function disposeGuardStep() {
+    if (guardDisposeState === 'not_needed' || guardDisposeState === 'disposed') {
+      return Promise.resolve(true);
+    }
+    if (guardDisposePromise) {
+      return guardDisposePromise;
+    }
+    if (!guard) {
+      guardDisposeState = 'not_needed';
+      return Promise.resolve(true);
+    }
+
+    guardDisposeState = 'disposing';
+    const task = (async () => {
+      try {
+        await guard.dispose();
+        guardDisposeState = 'disposed';
+        guardDisposeError = null;
+        return true;
+      } catch (err) {
+        guardDisposeState = 'failed';
+        guardDisposeError = err;
+        return false;
+      }
+    })();
+
+    const tracked = task.finally(() => {
+      if (guardDisposePromise === tracked) guardDisposePromise = null;
+    });
+    tracked.catch(() => {});
+    guardDisposePromise = tracked;
+    return tracked;
+  }
+
+  function runClientCloseSingleFlight() {
+    if (activeClientClosePromise) return activeClientClosePromise;
+    const p = Promise.resolve()
+      .then(() => client.close?.())
+      .finally(() => {
+        if (activeClientClosePromise === p) activeClientClosePromise = null;
+      });
+    p.catch(() => {});
+    activeClientClosePromise = p;
+    return p;
+  }
+
+  function startConnect() {
+    if (shutdownRequested || phase !== 'CONNECTING') {
+      return Promise.reject(new MongoTopologyError('TOPOLOGY_CLOSED'));
+    }
+    if (connectPromise) return connectPromise;
+
+    connectState = 'pending';
+    connectPromise = Promise.resolve()
+      .then(() => {
+        if (shutdownRequested || phase !== 'CONNECTING') {
+          throw new MongoTopologyError('TOPOLOGY_CLOSED');
+        }
+        return client.connect();
+      })
+      .then(
+        value => {
+          connectState = 'settled';
+          if (!shutdownRequested && phase === 'CONNECTING') phase = 'VERIFYING';
+          return value;
+        },
+        err => {
+          connectState = 'settled';
+          throw err;
+        },
+      );
+    connectPromise.catch(() => {});
+    return connectPromise;
+  }
+
+  function registerPendingOperation(startOpFn) {
+    if (shutdownRequested || (phase !== 'CONNECTING' && phase !== 'VERIFYING')) {
+      throw new MongoTopologyError('TOPOLOGY_CLOSED');
+    }
+    let opPromise;
+    try {
+      opPromise = Promise.resolve(startOpFn());
+    } catch (syncErr) {
+      opPromise = Promise.reject(syncErr);
+    }
+    opPromise.catch(() => {});
+
+    const tracked = opPromise.then(
+      () => { pendingOps.delete(tracked); },
+      () => { pendingOps.delete(tracked); },
+    );
+    tracked.catch(() => {});
+    pendingOps.add(tracked);
+    return opPromise;
+  }
+
+  function collectInFlightPromises() {
+    const list = [];
+    if (connectState === 'pending' && connectPromise) list.push(connectPromise);
+    if (pendingOps.size > 0) list.push(...pendingOps);
+    return list;
+  }
+
+  function isLifecycleQuiescent() {
+    const guardOk = (guardDisposeState === 'not_needed' || guardDisposeState === 'disposed')
+      && guardDisposePromise === null;
+    const opsOk = (connectState === 'not_started' || connectState === 'settled')
+      && pendingOps.size === 0;
+    const hadAsyncOps = connectState === 'settled' || postSettleCloseState !== 'not_needed';
+    const closeOk = hadAsyncOps
+      ? postSettleCloseState === 'succeeded'
+      : pass1CloseState === 'succeeded';
+    return shutdownRequested && guardOk && opsOk && closeOk;
+  }
+
+  function pickRelevantCleanupError() {
+    if (guardDisposeError) return guardDisposeError;
+    if (lateCleanupState === 'failed' && lateCleanupError) return lateCleanupError;
+    if (connectState === 'not_started' && postSettleCloseState === 'not_needed') {
+      return pass1CloseError;
+    }
+    return postSettleCloseError ?? (postSettleCloseState === 'succeeded' ? null : pass1CloseError);
+  }
+
+  async function waitWithTimeout(promise, ms) {
+    let timer;
+    try {
+      return await Promise.race([
+        promise.then(() => true, () => true),
+        new Promise(resolve => {
+          timer = setTimeout(() => resolve(false), ms);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  function ensureLateCleanup() {
+    if (lateCleanupPromise) return lateCleanupPromise;
+    lateCleanupState = 'pending';
+    lateCleanupError = null;
+    postSettleCloseState = 'pending';
+
+    const task = (async () => {
+      while (true) {
+        const inFlight = collectInFlightPromises();
+        if (inFlight.length === 0) break;
+        await Promise.allSettled(inFlight);
+      }
+
+      await disposeGuardStep();
+
+      try {
+        await runClientCloseSingleFlight();
+        postSettleCloseState = 'succeeded';
+        postSettleCloseError = null;
+        lateCleanupState = 'succeeded';
+        lateCleanupError = null;
+      } catch (err) {
+        postSettleCloseState = 'failed';
+        postSettleCloseError = err;
+        lateCleanupState = 'failed';
+        lateCleanupError = err;
+      }
+
+      phase = isLifecycleQuiescent() ? 'CLOSED' : 'CLOSE_FAILED';
+    })();
+
+    const tracked = task
+      .catch(unexpected => {
+        lateCleanupState = 'failed';
+        lateCleanupError ??= unexpected;
+        postSettleCloseState = 'failed';
+        postSettleCloseError ??= unexpected;
+        phase = 'CLOSE_FAILED';
+      })
+      .finally(() => {
+        if (lateCleanupPromise === tracked) lateCleanupPromise = null;
+      });
+    tracked.catch(() => {});
+    lateCleanupPromise = tracked;
+    return tracked;
+  }
+
+  async function verify() {
+    if (shutdownRequested || phase !== 'IDLE') {
+      throw new MongoTopologyError('TOPOLOGY_UNVERIFIED');
+    }
+    phase = 'CONNECTING';
+    verifyAbortController = new AbortController();
+
+    const guardedClient = new Proxy(client, {
+      get(obj, prop, receiver) {
+        if (prop === 'connect') return startConnect;
+        return Reflect.get(obj, prop, receiver);
+      },
+    });
+
+    try {
+      const verifiedGuard = await verifyMongoClientTopology(guardedClient, target, {
+        timeoutMs,
+        signal: verifyAbortController.signal,
+        onGuardCreated: createdGuard => {
+          guard = createdGuard;
+          guardDisposeState = 'pending';
+          if (shutdownRequested) {
+            verifyAbortController.abort();
+            void disposeGuardStep();
+          }
+        },
+        runPendingOperation: registerPendingOperation,
+      });
+      if (shutdownRequested || (phase !== 'CONNECTING' && phase !== 'VERIFYING')) {
+        await disposeGuardStep();
+        throw new MongoTopologyError('TOPOLOGY_CLOSED');
+      }
+      guard = verifiedGuard;
+      phase = 'VERIFIED';
+      return verifiedGuard;
+    } catch (primaryError) {
+      await close().catch(() => {});
+      throw primaryError;
+    }
+  }
+
+  async function close() {
+    shutdownRequested = true;
+    if (phase === 'CLOSED') return;
+    if (activeClosePromise) return activeClosePromise;
+
+    const run = async () => {
+      const previousPhase = phase;
+      phase = 'CLOSING';
+      verifyAbortController?.abort();
+
+      await disposeGuardStep();
+
+      if (lateCleanupPromise) {
+        const finished = await waitWithTimeout(lateCleanupPromise, shutdownTimeoutMs);
+        if (!finished) {
+          phase = 'CLOSE_INCOMPLETE';
+          throw new MongoCleanupIncompleteError('CLEANUP_OPERATIONS_STILL_PENDING');
+        }
+        if (isLifecycleQuiescent()) {
+          phase = 'CLOSED';
+          return;
+        }
+        phase = 'CLOSE_FAILED';
+        throw pickRelevantCleanupError() ?? new MongoCleanupIncompleteError('CLEANUP_FAILED');
+      }
+
+      let didCloseInThisAttempt = false;
+      if (pass1CloseState !== 'succeeded') {
+        didCloseInThisAttempt = true;
+        try {
+          await runClientCloseSingleFlight();
+          pass1CloseState = 'succeeded';
+          pass1CloseError = null;
+        } catch (err) {
+          pass1CloseState = 'failed';
+          pass1CloseError = err;
+        }
+      }
+
+      const inFlight = collectInFlightPromises();
+      if (inFlight.length > 0) {
+        postSettleCloseState = 'pending';
+        const settled = await waitWithTimeout(Promise.allSettled(inFlight), shutdownTimeoutMs);
+        if (!settled) {
+          ensureLateCleanup();
+          phase = 'CLOSE_INCOMPLETE';
+          throw new MongoCleanupIncompleteError('CLEANUP_OPERATIONS_STILL_PENDING');
+        }
+        await disposeGuardStep();
+        try {
+          await runClientCloseSingleFlight();
+          postSettleCloseState = 'succeeded';
+          postSettleCloseError = null;
+          lateCleanupState = 'succeeded';
+          lateCleanupError = null;
+        } catch (err) {
+          postSettleCloseState = 'failed';
+          postSettleCloseError = err;
+        }
+      } else if (didCloseInThisAttempt && connectState === 'settled') {
+        postSettleCloseState = pass1CloseState;
+        postSettleCloseError = pass1CloseError;
+        if (pass1CloseState === 'succeeded') {
+          lateCleanupState = 'succeeded';
+          lateCleanupError = null;
+        }
+      } else if (previousPhase === 'CLOSE_FAILED' && (postSettleCloseState === 'failed' || lateCleanupState === 'failed')) {
+        try {
+          await runClientCloseSingleFlight();
+          postSettleCloseState = 'succeeded';
+          postSettleCloseError = null;
+          lateCleanupState = 'succeeded';
+          lateCleanupError = null;
+        } catch (err) {
+          postSettleCloseState = 'failed';
+          postSettleCloseError = err;
+          lateCleanupState = 'failed';
+          lateCleanupError = err;
+        }
+      }
+
+      if (isLifecycleQuiescent()) {
+        phase = 'CLOSED';
+        return;
+      }
+      phase = 'CLOSE_FAILED';
+      throw pickRelevantCleanupError() ?? new MongoCleanupIncompleteError('CLEANUP_FAILED');
+    };
+
+    const tracked = run().finally(() => {
+      if (activeClosePromise === tracked) activeClosePromise = null;
+    });
+    activeClosePromise = tracked;
+    return tracked;
+  }
+
+  return {
+    get phase() { return phase; },
+    get shutdownRequested() { return shutdownRequested; },
+    get connectState() { return connectState; },
+    get cleanupError() { return pickRelevantCleanupError(); },
+    get lateCleanupState() { return lateCleanupState; },
+    get lateCleanupError() { return lateCleanupError; },
+    get lateCleanupPromise() { return lateCleanupPromise; },
+    verify,
+    close,
+    assertVerified() {
+      if (shutdownRequested || phase !== 'VERIFIED' || !guard) {
+        throw new MongoTopologyError(shutdownRequested ? 'TOPOLOGY_CLOSED' : 'TOPOLOGY_UNVERIFIED');
+      }
+      guard.assertVerified();
+    },
+  };
 }
