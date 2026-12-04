@@ -1,13 +1,16 @@
+import { Spa } from '../src/lib/models';
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
+const { operate } = await import('../src/lib/operations');
 import {
   DiscountProgram, SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product,
   StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission,
   ServiceGroup, User, Control, Customer, Invoice, CashEntry, CashCard, CashCardUse,
-  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service
+  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service, Payroll
 } from '../src/lib/models';
 import { spaDay } from '../src/lib/rules';
 import { allowedPushEndpoint, urlBase64ToUint8Array } from '../src/lib/push-validation';
@@ -70,7 +73,7 @@ for (const model of [
   DiscountProgram, SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product,
   StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission,
   ServiceGroup, User, Control, Customer, Invoice, CashEntry, CashCard, CashCardUse,
-  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service
+  Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service, Payroll
 ]) {
   const name = model.modelName;
   state[name] = [];
@@ -129,6 +132,8 @@ state.User = [
   { _id: staff1, spaId, name: 'KTV 1', role: 'STAFF', active: true, cashier: false },
   { _id: staff2, spaId, name: 'KTV 2', role: 'STAFF', active: true, cashier: false }
 ];
+(Spa as any).findOne=(filter:any)=>{assert.equal(String(filter._id),spaId);assert.deepEqual(filter.active,{$ne:false});return {select:()=>query({_id:spaId,active:true})};};
+state.Spa=[{_id:spaId,active:true}];
 state.Control = [{ _id: '9'.repeat(24), spaId, revision: 0 }];
 state.Customer = [
   { _id: customerA, spaId, name: 'Chủ gói A', phone: '0901111111' },

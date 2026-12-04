@@ -1,3 +1,4 @@
+import { productImageUrl } from './product-image-url';
 import { canViewPage } from './navigation';
 import { Product, ProductGroup, StockMovement } from './models';
 import { canManageProducts, canViewProducts, productQuery } from './product-rules';
@@ -24,6 +25,6 @@ export async function readProducts(user: Actor, q: ReturnType<typeof productQuer
   const page = Math.min(q.page, Math.max(1, Math.ceil(total / 10)));
   const rows = await model.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 10).limit(10).lean();
   const products = q.view === 'inventory' ? await Product.find(scope).select('name sku unit stock active').sort({ name: 1, _id: 1 }).lean() : [];
-  return { groups, products, rows, total, page, canManage };
+  return { groups, products, rows: q.view === 'product_groups' || history ? rows : rows.map(row => ({...row, imageUrl: productImageUrl(row.imageUrl)})), total, page, canManage };
 }
 

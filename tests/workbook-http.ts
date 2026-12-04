@@ -6,9 +6,9 @@ import mongoose from 'mongoose';
 import { allModels, Spa, User, Control, Customer, Service, Appointment, Invoice, Deposit, Allocation, Payment, CashEntry, Treatment, TreatmentUse, Day, Audit, Session, LoginAttempt } from '../src/lib/models';
 import { hashPassword, hash } from '../src/lib/password';
 import { spaDay } from '../src/lib/rules';
+import { connectWorkbookDatabase, resolveWorkbookTarget } from './workbook-target';
 
-const uri = process.env.MONGODB_URI || '';
-assert.equal(new URL(uri).pathname, '/spacare_test', 'Only spacare_test is allowed.');
+resolveWorkbookTarget(process.env);
 const base = process.env.TEST_APP_ORIGIN || 'http://127.0.0.1:3100';
 assert.equal(new URL(base).hostname, '127.0.0.1');
 assert.equal(new URL(base).port, '3100', 'Use the dedicated app, not the operational app.');
@@ -87,7 +87,7 @@ async function plan(f: any, totalSessions = 10) {
 const evidence = { signature: { version: 1, strokes: [[[0.1,0.6],[0.3,0.2],[0.8,0.7]]] } };
 const receive = { method: 'CASH', receivedConfirmation: true };
 
-await mongoose.connect(uri, { autoIndex: false, serverSelectionTimeoutMS: 5000 });
+await connectWorkbookDatabase();
 try {
   for (const model of allModels) { await model.createCollection(); await model.createIndexes(); }
   await run('TC-AUTH-02', async f => {

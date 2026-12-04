@@ -56,13 +56,14 @@ export function invoiceExportDocument(data: Awaited<ReturnType<typeof readInvoic
         ['Người lập', bill.creatorName || 'Chưa ghi nhận'],
         ...(bill.discount?.programId ? [['Chương trình giảm giá',`${bill.discount.programName} · ${bill.discount.programCode} · ${bill.discount.value}%`]] : []),
         ...(bill.kind === 'PACKAGE' ? [['Tư vấn bán gói', bill.saleParticipants?.length ? bill.saleParticipants.map((p:{staffName:string})=>p.staffName).join(', ') : bill.sellerName || 'Chưa ghi nhận']] : []),
+        ...(bill.kind === 'PRODUCT'&&!bill.productItems?.length ? [['Người bán',bill.productSellerName||'Chưa ghi nhận']] : []),
       ] },
       { heading: 'Dịch vụ / gói / sản phẩm', columns: ['Nội dung', 'Thành tiền'], widths: [0.72, 0.28], rows: [
         ...(bill.packageItems || []).map((item:any)=>[(item.name || 'Gói')+packageProgressText(forTreatment(item.treatmentId)),money(item.total)]),
         ...services.map(serviceRow),
         ...(!bill.packageItems?.length && !services.length && !bill.productItems?.length ?
           (!bill.kind || ['SERVICE','SESSION','GIFT'].includes(bill.kind) ? [serviceRow({name:bill.description,total:summary.subtotal,performerName:bill.performerName})] : [[(bill.description || 'Nội dung')+legacyPackage,money(summary.subtotal)]]) : []),
-        ...(bill.productItems || []).map((item:any)=>[`${item.name} · ${item.quantity} ${item.unit} × ${money(item.unitPrice)}`,money(item.total)]),
+        ...(bill.productItems || []).map((item:any)=>[`${item.name} · ${item.quantity} ${item.unit} × ${money(item.unitPrice)}\nNgười bán: ${item.productSellerName || bill.productSellerName || 'Chưa ghi nhận'}`,money(item.total)]),
         ...data.gifts.map(gift => [`Quà tặng: ${gift.description || 'Gói tặng'}`, money(0)]),
       ] },
       ...(data.adjustments?.length ? [{heading:'Chứng từ điều chỉnh',columns:['Thời điểm / người sửa','Nội dung / lý do','Chênh lệch chứng từ'],widths:[0.25,0.5,0.25],rows:data.adjustments.map(a=>[date(a.createdAt)+' · '+a.actorName, a.mode+' · '+a.reason+' · #'+String(a._id)+(a.before?.createdAt&&a.after?.createdAt&&String(a.before.createdAt)!==String(a.after.createdAt)?' · Ngày hóa đơn: '+date(a.before.createdAt)+' → '+date(a.after.createdAt):''),money(a.delta)])}] : []),

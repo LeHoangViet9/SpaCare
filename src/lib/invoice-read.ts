@@ -7,6 +7,7 @@ import { Appointment, Audit, Customer, Invoice, InvoiceLineCommission, Treatment
 import { ensure, spaDay } from './rules';
 import type { Actor } from './auth';
 import {invoiceContentContext} from './invoice-content';
+import {orderedPerformerIds} from './invoice-people';
 
 export async function invoiceScope(user: Actor) {
   const scope = { spaId: user.spaId };
@@ -39,10 +40,10 @@ export async function readInvoice(user: Actor, id: string, requestedSignaturePag
   const packages = await Treatment.find({ ...scope, customerId: invoice.customerId, invoiceId: { $in: [invoice._id, ...gifts.map(g => g._id)] } }).select('openingBalance openingRemaining name invoiceId packageType totalSessions remaining durationMonths startsOn expiresOn usedSessions status').lean();
   const performer = invoice.performedBy ? await User.findOne({ ...scope, _id: invoice.performedBy }).select('name').lean() : null;
   // Resolve only explicit line assignments; invoice-level staff is not a fallback.
-  const performerIds = [...new Set([...(invoice.serviceItems || []), ...(invoice.treatmentSessions || [])].map((item: { performerId?: unknown }) => item.performerId).filter(Boolean))];
+  const performerIds = [...new Set([...(invoice.serviceItems || []), ...(invoice.treatmentSessions || [])].flatMap(orderedPerformerIds))];
   const linePerformers = performerIds.length ? await User.find({ ...scope, _id: { $in: performerIds } }).select('name').lean() : [];
   const withPerformerNames = (items: Record<string, any>[] | undefined) => items?.map(item => ({ ...item,
-    performerName: linePerformers.find(person => String(person._id) === String(item.performerId))?.name || null,
+    performerName: orderedPerformerIds(item).map((id,index)=>item.performerNames?.[index] || linePerformers.find(person => String(person._id) === id)?.name || 'Chưa có').join(', ') || null,
   }));
   const serviceItems = withPerformerNames(invoice.serviceItems);
   const treatmentSessions = withPerformerNames(invoice.treatmentSessions);

@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import {invoiceExportDocument} from '../src/lib/export-read';
 
 const doc=invoiceExportDocument({invoice:{code:'HD000001',kind:'PACKAGE',createdAt:'2026-11-11T05:00:00Z',description:'Hóa đơn kiểm thử',creatorName:'Thu ngân QA',saleParticipants:[{staffName:'Tư vấn QA'}],subtotal:2300000,discount:{type:'PERCENT',value:10,amount:230000,programId:'8'.repeat(24),programCode:'GG_QA_11',programName:'Ưu đãi tháng 11'},total:2070000,paid:2000000,dueDate:'2026-12-01',
-  serviceItems:[{lineId:'1',name:'Massage cổ vai gáy',total:350000,performerName:'Thư'},{lineId:'2',name:'Chăm sóc da phục hồi chuyên sâu',total:450000,performerName:'Quỳnh'},{lineId:'3',name:'Dịch vụ đặt trước',total:100000}],
-  packageItems:[{name:'Gói chăm sóc da 10 buổi',total:1200000}],productItems:[{name:'Sản phẩm dưỡng da',quantity:1,unit:'chai',unitPrice:200000,total:200000}]},customer:{name:'Khách hàng kiểm thử',phone:'0900000000'},gifts:[],adjustments:[]} as any);
+  serviceItems:[{lineId:'1',name:'Massage cổ vai gáy',total:350000,performerName:'Thư, Quỳnh'},{lineId:'2',name:'Chăm sóc da phục hồi chuyên sâu',total:450000,performerName:'Quỳnh'},{lineId:'3',name:'Dịch vụ đặt trước',total:100000}],
+  packageItems:[{name:'Gói chăm sóc da 10 buổi',total:1200000}],productItems:[{name:'Sản phẩm dưỡng da',quantity:1,unit:'chai',unitPrice:100000,total:100000,productSellerName:'Nhân viên An'},
+    {name:'Kem dưỡng phục hồi',quantity:1,unit:'hộp',unitPrice:100000,total:100000,productSellerName:'Nhân viên Bình'}]},customer:{name:'Khách hàng kiểm thử',phone:'0900000000'},gifts:[],adjustments:[]} as any);
 const bundle=await build({stdin:{contents:"import {renderPdf} from './src/lib/render-pdf'; window.renderInvoicePdf=renderPdf;",resolveDir:process.cwd()},bundle:true,write:false,format:'iife'});
 const browser=await chromium.launch({executablePath:process.env.SPACARE_TEST_CHROME || undefined,headless:true});
 try{
@@ -23,7 +24,8 @@ try{
     const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
     return {previews,texts,pdf:btoa(binary)};
   },doc);
-  assert.ok(rendered.texts.includes('Kỹ thuật viên: Thư'));assert.ok(rendered.texts.includes('Kỹ thuật viên: Quỳnh'));
+  assert.ok(rendered.texts.includes('Kỹ thuật viên: Thư, Quỳnh'));assert.ok(rendered.texts.includes('Kỹ thuật viên: Quỳnh'));
+  assert.ok(rendered.texts.includes('Người bán: Nhân viên An'));assert.ok(rendered.texts.includes('Người bán: Nhân viên Bình'));
   assert.ok(rendered.texts.includes('Kỹ thuật viên: Chưa có'));assert.ok(rendered.texts.includes('Cảm ơn và hẹn gặp lại Quý khách!'));
   assert.ok(rendered.texts.some(text=>text.includes('Ưu đãi tháng 11')));
   assert.ok(rendered.texts.includes('Hạn thanh toán'));assert.ok(rendered.texts.includes('2026-12-01'));

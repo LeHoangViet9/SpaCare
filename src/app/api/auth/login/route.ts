@@ -3,11 +3,13 @@ import { randomBytes } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { loginInput } from '@/lib/login-identity';
 import { connect } from '@/lib/db';
-import { LoginAttempt, Session, User } from '@/lib/models';
+import { LoginAttempt, User } from '@/lib/models';
 import { checkOrigin, hash, hashPassword, verifyPassword } from '@/lib/auth';
 import { ensure } from '@/lib/rules';
 import { failure } from '@/lib/http';
 import { assertWritesAllowed } from '@/lib/write-freeze';
+import { issueTenantSession } from '@/lib/tenant-login';
+import { assertLoginAttemptIndexes } from '@/lib/login-attempt-indexes';
 const dummyHash = hashPassword('dummy-password-for-timing-check');
 export const runtime = 'nodejs';
 export async function POST(request: Request) {
@@ -20,6 +22,8 @@ export async function POST(request: Request) {
     const { identity, password } = loginInput.parse(await request.json());
     stage = 'loginConnect';
     await connect();
+    stage = 'loginIndexCheck';
+    await assertLoginAttemptIndexes();
     stage = 'loginThrottle';
     // Server-owned time bucket; no spoofable forwarded IP is trusted for throttling.
     const key = hash(`${identity.kind}:${identity.value}:${Math.floor(Date.now() / 900_000)}`);
@@ -33,7 +37,7 @@ export async function POST(request: Request) {
     const token = randomBytes(32).toString('hex');
     const expiresAt = new Date(Date.now() + 8 * 3600_000);
     stage = 'loginSession';
-    await Session.create({ spaId: user.spaId, userId: user._id, tokenHash: hash(token), expiresAt });
+    await issueTenantSession(user, hash(token), expiresAt);
     stage = 'loginCookie';
     (await cookies()).set('spacare_session', token, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', expires: expiresAt, path: '/' });
     log('info', 'auth.login.completed', { requestId: id, actorId: String(user._id), spaId: String(user.spaId), status: 200, durationMs: Date.now() - started });

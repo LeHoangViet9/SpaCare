@@ -78,9 +78,10 @@ assert.equal(optionalPerformers.data.staffId,undefined);
 assert.equal(optionalPerformers.data.items[0].performerId,'a');
 assert.equal(optionalPerformers.data.items[1].performerId,'b');
 
-// performerIds mapping to single performerId in cashierActions
+// All performers survive the payload; first selection remains primary.
 const multiPerformerService=cashierActions({...base,staffId:'',services:[{_id:'s1',total:'100',performerIds:['staff-a','staff-b']},{_id:'s2',total:'200',performerIds:['staff-b']}],sessions:[],products:[],packages:[]})[0];
 assert.equal(multiPerformerService.data.items[0].performerId,'staff-a');
+assert.deepEqual(multiPerformerService.data.items[0].performerIds,['staff-a','staff-b']);
 assert.equal(multiPerformerService.data.items[1].performerId,'staff-b');
 
 const optionalSession=cashierActions({...base,staffId:'',services:[{_id:'s2',total:'200',performerId:'a'}],sessions:[{_id:'t1',serviceId:'s1',remaining:3,performerId:'b'}],products:[],packages:[]})[0];
@@ -113,3 +114,21 @@ assert.equal(repeatedAction.data.items.reduce((sum:number,row:any)=>sum+row.tota
 const repeatedMixed=cashierActions({...repeatedInput,sessions:[{_id:'plan',serviceId:'same-massage',remaining:3,performerId:'tech-b'}]})[0];
 assert.equal(repeatedMixed.data.additionalServices.length,3);
 assert.deepEqual(repeatedMixed.data.additionalServices.map((row:any)=>row.performerId),['tech-a','tech-a','tech-b']);
+
+// Cart item UUID generation falls back cleanly when crypto.randomUUID is unavailable (e.g. non-secure HTTP origins).
+const originalCryptoDescriptor=Object.getOwnPropertyDescriptor(globalThis,'crypto');
+const originalGetRandomValues=globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+Object.defineProperty(globalThis,'crypto',{value:{getRandomValues:originalGetRandomValues},configurable:true});
+try{
+  const fallbackService=addServiceItem([],{_id:'s-http',name:'HTTP Service',price:100000})[0];
+  const fallbackPkg=addPackageItem([],{_id:'t-http',name:'HTTP Package',price:500000,packageType:'SESSIONS',totalSessions:5})[0];
+  const uuidV4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  assert.match(fallbackService.lineId,uuidV4);
+  assert.match(fallbackPkg.cartId,uuidV4);
+}finally{
+  if(originalCryptoDescriptor){
+    Object.defineProperty(globalThis,'crypto',originalCryptoDescriptor);
+  }else{
+    delete (globalThis as Record<string,unknown>).crypto;
+  }
+}

@@ -2310,6 +2310,21 @@ label textarea { margin-top: 8px; }
 .invoice-content-comparison section { min-width:0; padding:10px; background:#f6f8f7; border-radius:8px; }
 .invoice-content-comparison ul { padding-left:18px; }
 @media (max-width:600px) { .invoice-content-comparison { grid-template-columns:1fr; } }
+.platform-admin { max-width: 1120px; margin: 0 auto; padding: 24px; }
+.platform-admin .panel { margin-block: 16px; }
+.platform-form { display: grid; gap: 16px; max-width: 640px; }
+.platform-form label { display: grid; gap: 6px; }
+.platform-form .platform-check { display: flex; align-items: center; gap: 8px; }
+.platform-form .platform-check input { width: auto; }
+.platform-spa { border-top: 1px solid var(--line); padding-block: 16px; overflow-wrap: anywhere; }
+.platform-owner { padding: 8px 0; }
+.platform-admin .actions { flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .platform-admin { padding: 16px; }
+  .platform-admin .section-head { flex-wrap: wrap; }
+  .platform-admin input, .platform-admin select { min-width: 0; max-width: 100%; }
+  .platform-admin button { min-height: 44px; }
+}
 /* Mobile product cards: scope to products, leaving payroll and desktop unchanged. */
 @media (max-width: 700px) {
   .payroll-people > article.product-card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; }

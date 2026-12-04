@@ -1,5 +1,11 @@
 # Hoa hồng bán sản phẩm
 
+## Bổ sung ưu tiên — 30/11/2026
+
+CONFIRMED: người bán riêng từng dòng; giữ một quỹ 5% làm tròn tổng như cũ, chia theo tỷ trọng giá trị sản phẩm đã thu của từng người. Không làm tròn 5% riêng từng người. DRAFT tự tính lại khi nguồn thay đổi, APPROVED/PAID bất biến. Các mô tả một người bán/ledger duy nhất và nháp phải bấm cập nhật bên dưới được thay bởi bổ sung này.
+
+PROPOSED kỹ thuật: gộp trọng số dòng theo staffId; dùng tỷ trọng thực thu chính xác (gross cùng nhân hệ số netPaid/allGross), phần nguyên của từng phần quỹ rồi phần dư lớn nhất, hòa theo staffId tăng dần. Target tính cộng dồn, bút toán mới là target trừ tổng ledger từng người; mỗi nguồn/người có sourceId băm xác định, giữ index unique cũ. Snapshot ledger chỉ gồm sản phẩm người đó bán. Khi sửa người bán, preview/apply kiểm nguồn, ghi bù âm/dương và tính lại DRAFT cùng transaction. Không chuyển nguồn đã khóa lương, không hồi tố hóa đơn thiếu version, không đổi tiền/kho chỉ vì đổi người bán.
+
 Nguồn CONFIRMED: yêu cầu người dùng ngày 29/11/2026; các lựa chọn triển khai bên dưới là PROPOSED kỹ thuật.
 
 - Cố định 5% mọi sản phẩm, không cấu hình theo danh mục. Người bán là User active cùng spa được chọn tường minh trong giao dịch và được backend xác thực. STAFF mặc định mình trên UI; OWNER/cashier có thể chọn người khác. Thiếu lựa chọn chặn lưu. Quyết định chọn người bán mới nhất ngày 29/11/2026 thay cách tự lấy người thao tác; createdBy/creatorName và actorId giữ riêng người thực hiện. OWNER cũng được hưởng hoa hồng nhưng chỉ STAFF tham gia bảng lương theo quy tắc hiện hành.

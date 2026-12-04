@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import {mock} from 'node:test';
 import mongoose from 'mongoose';
 import {randomUUID} from 'node:crypto';
-import {operate} from '../src/lib/operations';
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
+const {operate}=await import('../src/lib/operations');
 import {allModels, PackageTemplate, TreatmentUse, Appointment, Invoice, InvoiceAdjustment, User, Control, Customer, CashEntry, Payment, Deposit, Allocation, CashCard, CashCardUse, Treatment, Commission, InvoiceLineCommission, SaleCommission, SharedSaleCommission, Payroll, Service, Product, StockMovement, Day, Audit, Idempotency} from '../src/lib/models';
 import {spaDay} from '../src/lib/rules';
 import {cashFlowNet} from '../src/lib/cash-flow';
@@ -22,7 +24,7 @@ function doc(name:string,row:any):any{
 }
 function query(value:any):any{return {select(){return this;},sort(){return this;},session(){return this;},lean:async()=>clone(value),then:(resolve:any,reject:any)=>Promise.resolve(value).then(resolve,reject)};}
 for(const model of allModels){
- const name=model.modelName;state[name]=[];
+ const name=model.modelName;state[name]=name==='Spa'?[{_id:spaId,active:true}]:[];
  (model as any).find=(f:any)=>query(state[name].filter(r=>match(r,f)).map(r=>doc(name,r)));
  (model as any).findOne=(f:any)=>query(doc(name,state[name].find(r=>match(r,f))));
  (model as any).exists=(f:any)=>query(state[name].find(r=>match(r,f))||null);

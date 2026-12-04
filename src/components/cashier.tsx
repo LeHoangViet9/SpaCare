@@ -9,6 +9,7 @@ import {packageLabel,timedPackage,treatmentDay,packageExpiry} from '@/lib/treatm
 import {formatCurrency,parseMoney} from '@/lib/currency';
 import {cashierCatalog,type CashierMode} from '@/lib/cashier-catalog';
 import {cashierActions,toggleCartItem,addServiceItem,removeServiceItem,updateServiceItemPerformers,addPackageItem} from '@/lib/cashier-cart';
+import {createUuid} from '@/lib/uuid';
 import {isValidSignature} from '@/lib/signature';
 import CustomerPicker from './customer-picker';
 import MoneyInput from './money-input';
@@ -35,7 +36,7 @@ function PerformerMultiSelect({staffOptions,selectedIds,onChange,disabled}:{
     document.addEventListener('mousedown',handleClickOutside);
     return ()=>document.removeEventListener('mousedown',handleClickOutside);
   },[open]);
-  const selectedStaff=staffOptions.filter((s:Row)=>selectedIds.includes(s._id));
+  const selectedStaff=selectedIds.map(id=>staffOptions.find((s:Row)=>s._id===id)).filter(Boolean) as Row[];
   const displayText=selectedStaff.length>0 ? selectedStaff.map((s:Row)=>s.name).join(', ') : 'Chọn kĩ thuật viên...';
   return <div className="relative w-full" ref={containerRef}>
     <button
@@ -83,7 +84,6 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
  const [performerId,setPerformerId]=useState(''),[issuedOn,setIssuedOn]=useState('');
  const [dueDate,setDueDate]=useState('');
  const defaultProductSeller=data.user.role==='STAFF' ? data.user.id || data.user._id : '';
- const [productSellerId,setProductSellerId]=useState<string>(defaultProductSeller);
  const [participantIds,setParticipantIds]=useState<string[]>([data.user.id || data.user._id]);
  const [error,setError]=useState('');
  const staffOptions=data.staff.filter((row:Row)=>row.active && ['OWNER','STAFF'].includes(row.role));
@@ -101,7 +101,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
  const appliedCard=cardEligible && cardPreview.context===cardContext ? cardPreview.amount:0;
  const basketCount=serviceItems.length+sessionItems.length+productItems.length+packageItems.length;
  useEffect(()=>{if(!serviceItems.length && !productItems.length && !packageItems.length)setDiscount(undefined);},[serviceItems.length,productItems.length,packageItems.length]);
- function resetSelection(){setDueDate('');setProductSellerId(defaultProductSeller);setDiscount(undefined);setAppointment(null);setServiceItems([]);setSessionItems([]);setProductItems([]);setPackageItems([]);setPerformerId('');setParticipantIds([data.user.id || data.user._id]);setError('');}
+ function resetSelection(){setDueDate('');setDiscount(undefined);setAppointment(null);setServiceItems([]);setSessionItems([]);setProductItems([]);setPackageItems([]);setPerformerId('');setParticipantIds([data.user.id || data.user._id]);setError('');}
  useEffect(()=>{if(initialCustomer){setCustomer(initialCustomer);resetSelection();setCatalogPage(1);}},[initialCustomer?._id]);
  const allCatalog=cashierCatalog({services:data.services,products:data.products || [],packageTemplates:data.packageTemplates || [],treatments:data.treatments},browseMode,customer?._id || '',search);
  const categoryOf=(row:Row)=>browseMode==='product' ? data.productGroups?.find((group:Row)=>group._id===row.groupId)?.name : browseMode==='service' ? row.category || 'Chưa phân nhóm' : data.services.find((service:Row)=>service._id===row.serviceId)?.category;
@@ -117,8 +117,8 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
    setError('');
    try{
      if(browseMode==='service')setServiceItems(old=>addServiceItem(old,row));
-     else if(browseMode==='session'){if(sessionItems.length>=30)throw new Error('Tối đa 30 lượt trong giỏ.');if(!timedPackage(row) && sessionItems.filter(item=>item._id===row._id).length>=row.remaining)throw new Error('Không đủ số buổi còn lại.');setSessionItems(old=>[...old,{...row,cartId:crypto.randomUUID()}]);}
-     else if(browseMode==='product')setProductItems(old=>toggleCartItem(old,row,{unitPrice:String(row.price),quantity:'1'}));
+     else if(browseMode==='session'){if(sessionItems.length>=30)throw new Error('Tối đa 30 lượt trong giỏ.');if(!timedPackage(row) && sessionItems.filter(item=>item._id===row._id).length>=row.remaining)throw new Error('Không đủ số buổi còn lại.');setSessionItems(old=>[...old,{...row,cartId:createUuid()}]);}
+     else if(browseMode==='product')setProductItems(old=>toggleCartItem(old,row,{unitPrice:String(row.price),quantity:'1',productSellerId:defaultProductSeller}));
      else setPackageItems(old=>addPackageItem(old,row));
    }catch(e){setError((e as Error).message);}
  }
@@ -132,7 +132,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
      const signature=rawSignature ? JSON.parse(String(rawSignature)):undefined;
      if(signature && !isValidSignature(signature))throw new Error('Chữ ký chưa hợp lệ. Ký lại hoặc xóa nét ký để bỏ qua.');
      const cardValue=fd.get('cashCard');
-     const actions=cashierActions({customerId:customer._id,services:serviceItems,sessions:sessionItems,products:productItems,packages:packageItems,staffId:performerId,productSellerId,participantIds,dueDate,signature,...(cardValue?{cashCard:JSON.parse(String(cardValue))}:{})});
+     const actions=cashierActions({customerId:customer._id,services:serviceItems,sessions:sessionItems,products:productItems,packages:packageItems,staffId:performerId,participantIds,dueDate,signature,...(cardValue?{cashCard:JSON.parse(String(cardValue))}:{})});
      if(discount && subtotal===0 && !serviceItems.length && !productItems.length && !packageItems.length)throw new Error('Bỏ giảm giá khi giỏ không có khoản bán mới.');
      invoiceDiscount(subtotal,selectedDiscount);
      const date={...(issuedOn?{issuedOn}:{}),...(discount?{discount}:{})};
@@ -151,7 +151,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
      resetSelection();if(!detail)return;
      setCustomer(detail.customer);setAppointment(detail);
      if(detail.invoice)return;
-     setServiceItems(detail.services.map((row:Row)=>({...row,lineId:crypto.randomUUID(),total:String(row.price),performerIds:detail.appointment.staffId ? [detail.appointment.staffId] : []})));
+     setServiceItems(detail.services.map((row:Row)=>({...row,lineId:createUuid(),total:String(row.price),performerIds:detail.appointment.staffId ? [detail.appointment.staffId] : []})));
      setSessionItems(detail.treatments);setPerformerId(detail.appointment.staffId || '');
    }}/>
    </div>}
@@ -177,8 +177,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
    <fieldset disabled={busy} className="cashier-fields">
    <GroupedCartLines items={serviceItems} label="Dịch vụ" renderItem={item=><div className="cashier-service-line" key={item.lineId || item._id}><div className="section-head"><strong>{item.name}</strong><button type="button" onClick={()=>setServiceItems(old=>removeServiceItem(old,item.lineId))}>Bỏ dịch vụ</button></div><label>Giá dịch vụ (VNĐ)<MoneyInput value={item.total} min={0} required onValueChange={total=>setServiceItems(old=>old.map(row=>row.lineId===item.lineId?{...row,total}:row))}/></label><div className="cashier-performers"><span>Kĩ thuật viên</span><PerformerMultiSelect staffOptions={staffOptions} selectedIds={item.performerIds || []} onChange={next=>setServiceItems(old=>updateServiceItemPerformers(old,item.lineId,next))} disabled={busy}/></div></div>}/>
    <GroupedCartLines items={sessionItems} label="Lượt dùng gói" renderItem={item=><div className="cashier-service-line" key={item.cartId || item._id}><div className="section-head"><strong>{item.name} · 0đ</strong><button type="button" onClick={()=>setSessionItems(old=>old.filter(row=>(row.cartId || row._id)!==(item.cartId || item._id)))}>Bỏ lượt</button></div><label>Kĩ thuật viên lượt này<select aria-label="Kĩ thuật viên lượt này" value={item.performerId || ''} onChange={e=>setSessionItems(old=>old.map(row=>(row.cartId || row._id)===(item.cartId || item._id)?{...row,performerId:e.target.value}:row))}><option value="">Chưa chọn</option>{staffOptions.map((row:Row)=><option key={row._id} value={row._id}>{row.name}</option>)}</select></label></div>}/>
-   {productItems.length>0 && <ProductSellerField people={data.staff} user={data.user} value={productSellerId} onChange={setProductSellerId} disabled={busy}/>}
-   {productItems.map(item=><div className="cashier-service-line" key={item._id}><div className="section-head"><strong>{item.name}</strong><button type="button" onClick={()=>setProductItems(old=>old.filter(row=>row._id!==item._id))}>Bỏ sản phẩm</button></div><label>Số lượng ({item.unit})<input type="number" min={1} max={item.stock} step={1} required value={item.quantity} onChange={e=>setProductItems(old=>old.map(row=>row._id===item._id?{...row,quantity:e.target.value}:row))}/></label><label>Đơn giá (VNĐ)<MoneyInput value={item.unitPrice} min={0} required onValueChange={unitPrice=>setProductItems(old=>old.map(row=>row._id===item._id?{...row,unitPrice}:row))}/></label></div>)}
+   {productItems.map(item=><div className="cashier-service-line" key={item._id}><ProductSellerField people={data.staff} user={data.user} value={item.productSellerId || ''} onChange={productSellerId=>setProductItems(old=>old.map(row=>row._id===item._id?{...row,productSellerId}:row))} disabled={busy}/><div className="section-head"><strong>{item.name}</strong><button type="button" onClick={()=>setProductItems(old=>old.filter(row=>row._id!==item._id))}>Bỏ sản phẩm</button></div><label>Số lượng ({item.unit})<input type="number" min={1} max={item.stock} step={1} required value={item.quantity} onChange={e=>setProductItems(old=>old.map(row=>row._id===item._id?{...row,quantity:e.target.value}:row))}/></label><label>Đơn giá (VNĐ)<MoneyInput value={item.unitPrice} min={0} required onValueChange={unitPrice=>setProductItems(old=>old.map(row=>row._id===item._id?{...row,unitPrice}:row))}/></label></div>)}
    <GroupedCartLines items={packageItems} label="Gói mới" renderItem={item=>{
      const pkgId = item.cartId || item._id;
      return <section className="cashier-service-line" key={pkgId}>
@@ -187,7 +186,7 @@ export default function Cashier({data,busy,initialMode,initialCustomer,initialAp
      {(timedPackage(item)) && <label>Ngày bắt đầu<input type="date" required value={item.startsOn} onChange={e=>updatePackage(pkgId,{startsOn:e.target.value})}/><small>{timedPackage(item) && item.startsOn ? 'Dự kiến hết hạn: '+packageExpiry(item.startsOn,item.durationMonths):'Theo thỏa thuận gói.'} Gói triệt 36 tháng tính theo ngày mua.</small></label>}
      <label>Tên/ghi chú ưu đãi<input maxLength={2000} value={item.promotion} required={item.gifts.length>0 || amountOf(item.giftCashCardAmount)>0} placeholder="Ví dụ: ưu đãi tháng 10, mua gói tặng gội đầu" onChange={e=>updatePackage(pkgId,{promotion:e.target.value})}/><small>Ghi tên chương trình để tra cứu; cần nhập khi tặng dịch vụ hoặc thẻ tiền.</small></label>
      {item.gifts.map((gift:Row,index:number)=><div key={gift.id} className="gift-row"><label>Dịch vụ lẻ tặng 1 lần · 0đ<select required value={gift.serviceId} onChange={e=>updatePackage(pkgId,{gifts:item.gifts.map((row:Row,i:number)=>i===index?{...row,serviceId:e.target.value}:row)})}><option value="">Chọn dịch vụ tặng…</option>{data.services.filter((s:Row)=>s.active).map((s:Row)=><option key={s._id} value={s._id}>{s.name} · 1 lần</option>)}</select></label><button type="button" onClick={()=>updatePackage(pkgId,{gifts:item.gifts.filter((_:Row,i:number)=>i!==index)})}>Bỏ quà tặng</button></div>)}
-     <button type="button" disabled={item.gifts.length>=20 || !data.services.some((s:Row)=>s.active)} onClick={()=>updatePackage(pkgId,{gifts:[...item.gifts,{id:crypto.randomUUID(),serviceId:''}]})}>+ Tặng dịch vụ lẻ 0đ</button>
+     <button type="button" disabled={item.gifts.length>=20 || !data.services.some((s:Row)=>s.active)} onClick={()=>updatePackage(pkgId,{gifts:[...item.gifts,{id:createUuid(),serviceId:''}]})}>+ Tặng dịch vụ lẻ 0đ</button>
      <label>Thẻ tiền tặng kèm (VNĐ)<MoneyInput value={item.giftCashCardAmount} min={0} required onValueChange={giftCashCardAmount=>updatePackage(pkgId,{giftCashCardAmount})}/></label>
    </section>;
    }}/>

@@ -1,4 +1,8 @@
 import {withFixtureProductSeller} from './product-seller-input';
+import {invoiceBusinessDateIntegration} from './invoice-business-date-integration';
+import {availableFixtureStaffPhone,staffPhoneIntegration} from './staff-phone-integration';
+import { platformAdminIntegration } from './platform-admin-integration';
+import {platformImportIntegration} from './platform-import-integration';
 import {invoiceAdjustmentIntegration} from './invoice-adjustment-integration';
 import {productCommissionIntegration} from './product-commission-integration';
 import {invoiceContentIntegration} from './invoice-content-integration';
@@ -37,8 +41,10 @@ import { readPayroll, payrollQuery } from '../src/lib/payroll-read';
 import { monthBounds } from '../src/lib/payroll-rules';
 import { workspaceQuery } from '../src/lib/workspace-query';
 import { reservePublicBooking } from '../src/lib/public-booking';
+import { platformSpaOperation } from '../src/lib/platform-spas';
+import type { PlatformActor } from '../src/lib/platform-auth';
 import { GET as productImageGET } from '../src/app/api/product-images/[id]/route';
-import { Notification, ActivityNotification } from '../src/lib/models';
+import { Notification, ActivityNotification, Session, PlatformAdmin, PlatformAudit, PlatformRequest } from '../src/lib/models';
 import { assertConnectedServerIdentity, assertIntegrationEnvironment, inspectIntegrationSchema } from './integration-safety';
 
 async function scopedTransactionSnapshot(spaId:mongoose.Types.ObjectId){
@@ -57,6 +63,8 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     // Both checks are read-only and must pass before the first fixture mutation.
     await assertConnectedServerIdentity(mongoose.connection, target);
     await inspectIntegrationSchema(mongoose.connection, allModels);
+    await t.test('platform administration: roles, atomic provisioning, rollback, suspension and tenant isolation', () => platformAdminIntegration(extraSpaIds));
+    await t.test('platform Excel import: staged tenant binding, atomic batch, safe schemas and audit',()=>platformImportIntegration(extraSpaIds));
     const spa = await Spa.create({ name: `Integration ${randomUUID()}` }); spaId = spa._id;
     const owner = await User.create({ spaId, name: 'Owner test', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'OWNER', cashier: true });
     const staff = await User.create({ spaId, name: 'Staff test', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'STAFF', cashier: false });
@@ -65,6 +73,19 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     const employee: Actor = { ...actor, id: String(staff._id), role: 'STAFF', cashier: false };
     const call = (action: string, data: unknown, key = randomUUID()) => operate(actor, action, withFixtureProductSeller(action,data,actor.id), key);
     await call('openDay', { day: spaDay(), opening: 0 });
+    await t.test('customer phone is optional and nonempty duplicates still fail', async () => {
+      const a = await call('customer', { name: 'Without phone A', phone: '  ' });
+      const b = await call('customer', { name: 'Without phone B' });
+      assert.equal((await Customer.findOne({ spaId, _id: a.id }))?.phone, undefined);
+      assert.equal((await Customer.findOne({ spaId, _id: b.id }))?.phone, undefined);
+      await call('updateCustomer', { id: a.id, name: 'Edited without phone', phone: '' });
+      const c = await call('customer', { name: 'With phone', phone: '+84 900 000 099' });
+      await assert.rejects(call('customer', { name: 'Duplicate', phone: '0900 000 099' }), (e: any) => e.status === 409);
+      await assert.rejects(call('updateCustomer', { id: b.id, name: 'Duplicate update', phone: '0900000099' }), (e: any) => e.status === 409);
+      await assert.rejects(call('customer', { name: 'Invalid', phone: '123' }));
+      await call('updateCustomer', { id: c.id, name: 'Removed phone', phone: '  ' });
+      assert.equal((await Customer.findOne({ spaId, _id: c.id }))?.phone, undefined);
+    });
     await t.test('retired programs preserve manual discounts and historical snapshots',()=>discountProgramIntegration(extraSpaIds));
     await t.test('package print reads saved sessions per package without changing stored data',()=>invoicePackageProgressIntegration(extraSpaIds));
     await t.test('new invoice discounts preserve charges, receipts, commissions and atomic retry',()=>invoiceDiscountIntegration(extraSpaIds));
@@ -1235,56 +1256,372 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       assert.equal(management.rows[0].baseSalary,9876543);
     });
     await t.test('arrival bookings allow shared times and preserve transactional retries', async () => {
-      const publicSpa = await Spa.create({ name: 'Public booking fixture' });
+      const publicSpa = await Spa.create({ name: 'Public booking fixture', publicEnabled: true });
       extraSpaIds.push(publicSpa._id);
+      const otherPublicSpa = await Spa.create({ name: 'Other active public spa', active: true, publicEnabled: true });
+      extraSpaIds.push(otherPublicSpa._id);
       const scope = { spaId: publicSpa._id };
+      const otherScope = { spaId: otherPublicSpa._id };
       const person = await User.create({ ...scope, name: 'Only staff', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'OWNER' });
       await Control.create({ ...scope, revision: 0 });
       const svc = await Service.create({ ...scope, name: 'Service', price: 100000, duration: 60, active: true });
-      const day = spaDay(new Date(Date.now() + 86400000));
-      const atHour = (hour: number) => `${day}T${hour}:00:00+07:00`;
-      const requests = ['0912345678', '0912345679'].map(phone => ({ key: randomUUID(), data: { serviceId: String(svc._id), name: 'Guest', phone, startAt: atHour(10) } }));
-      const results = await Promise.allSettled(requests.map(r => reservePublicBooking(r.data, null, r.key)));
-      assert.equal(results.filter(r => r.status === 'fulfilled').length, 2);
-      assert.equal(await Appointment.countDocuments(scope), 2);
-      assert.equal(await Customer.countDocuments(scope), 2);
-      assert.equal(await Audit.countDocuments(scope), 2);
-      assert.equal(await Idempotency.countDocuments(scope), 2);
-      const index = results.findIndex(r => r.status === 'fulfilled');
-      const winner = (results[index] as PromiseFulfilledResult<any>).value;
-      assert.deepEqual(await reservePublicBooking(requests[index].data, null, requests[index].key), winner);
-      assert.equal(await Notification.countDocuments({ ...scope, userId: person._id }), 2);
-      const notification = await Notification.findOne({ ...scope, appointmentId: winner.appointmentId });
-      assert.equal(String(notification!.appointmentId), winner.appointmentId);
-      assert.equal(notification!.url, `/workspace/appointments?search=${winner.appointmentId}`);
-      await assert.rejects(reservePublicBooking({ ...requests[index].data, startAt: atHour(11) }, null, requests[index].key), (e: any) => e.status === 409);
-      await reservePublicBooking({ ...requests[index].data, startAt: `${day}T10:30:00+07:00` }, null, randomUUID());
-      await reservePublicBooking({ ...requests[index].data, startAt: atHour(11) }, null, randomUUID());
-      await Appointment.updateOne({ ...scope, _id: winner.appointmentId }, { status: 'POSTPONED' });
-      const replacement = await reservePublicBooking(requests[index].data, null, randomUUID());
-      await Appointment.updateOne({ ...scope, _id: replacement!.appointmentId }, { status: 'CANCELLED' });
-      await reservePublicBooking(requests[index].data, null, randomUUID());
-      const cust = await Customer.findOne(scope);
-      const publicActor: Actor = { id: String(person._id), spaId: String(publicSpa._id), name: person.name, role: 'OWNER', cashier: false };
-      const race = await Promise.allSettled([
-        reservePublicBooking({ ...requests[index].data, startAt: atHour(12) }, null, randomUUID()),
-        operate(publicActor, 'appointment', { serviceId: String(svc._id), customerId: String(cust!._id), staffId: String(person._id), startAt: atHour(12) }, randomUUID()),
-      ]);
-      assert.equal(race.filter(r => r.status === 'fulfilled').length, 2);
-      assert.equal(await Appointment.countDocuments({ ...scope, status: 'CONFIRMED', startAt: new Date(atHour(12)) }), 2);
-      const secondStaff = await User.create({ ...scope, name: 'Available staff', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'STAFF' });
-      const parallelVisit = await reservePublicBooking(requests[index].data, null, randomUUID());
-      assert.equal(String((await Appointment.findById(parallelVisit!.appointmentId))!.staffId), String(person._id));
+      await User.create({ ...otherScope, name: 'Other spa owner', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'OWNER' });
+      await Control.create({ ...otherScope, revision: 0 });
+      const otherSvc = await Service.create({ ...otherScope, name: 'Other spa service', price: 150000, duration: 60, active: true });
+      const previousPublicSpa = process.env.PUBLIC_SPA_ID;
+      process.env.PUBLIC_SPA_ID = String(publicSpa._id);
+      try {
+        const day = spaDay(new Date(Date.now() + 86400000));
+        const atHour = (hour: number) => `${day}T${hour}:00:00+07:00`;
+        const requests = ['0912345678', '0912345679'].map(phone => ({ key: randomUUID(), data: { serviceId: String(svc._id), name: 'Guest', phone, startAt: atHour(10) } }));
+        const results = await Promise.allSettled(requests.map(r => reservePublicBooking(r.data, null, r.key)));
+        assert.equal(results.filter(r => r.status === 'fulfilled').length, 2);
+        assert.equal(await Appointment.countDocuments(scope), 2);
+        assert.equal(await Customer.countDocuments(scope), 2);
+        assert.equal(await Audit.countDocuments(scope), 2);
+        assert.equal(await Idempotency.countDocuments(scope), 2);
+        const index = results.findIndex(r => r.status === 'fulfilled');
+        const winner = (results[index] as PromiseFulfilledResult<any>).value;
+        assert.deepEqual(await reservePublicBooking(requests[index].data, null, requests[index].key), winner);
+        assert.equal(await Notification.countDocuments({ ...scope, userId: person._id }), 2);
+        const notification = await Notification.findOne({ ...scope, appointmentId: winner.appointmentId });
+        assert.equal(String(notification!.appointmentId), winner.appointmentId);
+        assert.equal(notification!.url, `/workspace/appointments?search=${winner.appointmentId}`);
+        await assert.rejects(reservePublicBooking({ ...requests[index].data, startAt: atHour(11) }, null, requests[index].key), (e: any) => e.status === 409);
+        await reservePublicBooking({ ...requests[index].data, startAt: `${day}T10:30:00+07:00` }, null, randomUUID());
+        await reservePublicBooking({ ...requests[index].data, startAt: atHour(11) }, null, randomUUID());
+        await Appointment.updateOne({ ...scope, _id: winner.appointmentId }, { status: 'POSTPONED' });
+        const replacement = await reservePublicBooking(requests[index].data, null, randomUUID());
+        await Appointment.updateOne({ ...scope, _id: replacement!.appointmentId }, { status: 'CANCELLED' });
+        await reservePublicBooking(requests[index].data, null, randomUUID());
+        const cust = await Customer.findOne(scope);
+        const publicActor: Actor = { id: String(person._id), spaId: String(publicSpa._id), name: person.name, role: 'OWNER', cashier: false };
+        const race = await Promise.allSettled([
+          reservePublicBooking({ ...requests[index].data, startAt: atHour(12) }, null, randomUUID()),
+          operate(publicActor, 'appointment', { serviceId: String(svc._id), customerId: String(cust!._id), staffId: String(person._id), startAt: atHour(12) }, randomUUID()),
+        ]);
+        assert.equal(race.filter(r => r.status === 'fulfilled').length, 2);
+        assert.equal(await Appointment.countDocuments({ ...scope, status: 'CONFIRMED', startAt: new Date(atHour(12)) }), 2);
+        const secondStaff = await User.create({ ...scope, name: 'Available staff', email: `${randomUUID()}@example.test`, passwordHash: hashPassword(randomUUID()), role: 'STAFF' });
+        const parallelVisit = await reservePublicBooking(requests[index].data, null, randomUUID());
+        assert.equal(String((await Appointment.findById(parallelVisit!.appointmentId))!.staffId), String(person._id));
+        void secondStaff;
+
+        const controlABefore = (await Control.findOne(scope).lean())!.revision;
+        const appointmentsABefore = await Appointment.countDocuments(scope);
+        await assert.rejects(
+          reservePublicBooking({ serviceId: String(otherSvc._id), name: 'Foreign guest', phone: '0988888888', startAt: atHour(13) }, null, randomUUID()),
+          (e: any) => e.status === 404,
+        );
+        await assert.rejects(
+          reservePublicBooking({ serviceIds: [String(svc._id), String(otherSvc._id)], name: 'Mixed guest', phone: '0977777777', startAt: atHour(13) }, null, randomUUID()),
+          (e: any) => e.status === 404,
+        );
+        assert.equal((await Control.findOne(otherScope).lean())!.revision, 0);
+        assert.equal(await Customer.countDocuments(otherScope), 0);
+        assert.equal(await Appointment.countDocuments(otherScope), 0);
+        assert.equal(await Audit.countDocuments(otherScope), 0);
+        assert.equal(await Notification.countDocuments(otherScope), 0);
+        assert.equal(await Idempotency.countDocuments(otherScope), 0);
+        assert.equal((await Control.findOne(scope).lean())!.revision, controlABefore);
+        assert.equal(await Appointment.countDocuments(scope), appointmentsABefore);
+
+        await Spa.updateOne({ _id: publicSpa._id }, { $set: { publicEnabled: false } });
+        await assert.rejects(
+          reservePublicBooking({ serviceId: String(svc._id), name: 'Disabled guest', phone: '0966666666', startAt: atHour(13) }, null, randomUUID()),
+          (e: any) => e.status === 403,
+        );
+        await Spa.updateOne({ _id: publicSpa._id }, { $set: { publicEnabled: true } });
+
+        const adminUser = await PlatformAdmin.create({
+          name: 'Public booking lock race admin',
+          email: `${randomUUID()}@example.test`,
+          role: 'PLATFORM_ADMIN',
+          active: true,
+          passwordHash: hashPassword(randomUUID()),
+        });
+        const raceAdmin: PlatformActor = { id: String(adminUser._id), name: adminUser.name, role: 'PLATFORM_ADMIN' };
+        const deferredSignal = () => {
+          let resolve!: () => void;
+          const promise = new Promise<void>(res => { resolve = res; });
+          return { promise, resolve };
+        };
+        const pauseOnceAfterFindOne = <M extends { findOne: (...args: any[]) => any }>(
+          model: M,
+          match: (args: any[]) => boolean,
+        ) => {
+          const original = model.findOne;
+          const entered = deferredSignal();
+          const proceed = deferredSignal();
+          let triggered = false;
+          (model as any).findOne = function (this: any, ...args: any[]) {
+            const query = original.apply(this, args);
+            if (!triggered && match(args)) {
+              const originalThen = query.then.bind(query);
+              query.then = (onFulfilled: any, onRejected: any) =>
+                originalThen(async (doc: any) => {
+                  if (!triggered) {
+                    triggered = true;
+                    entered.resolve();
+                    await proceed.promise;
+                  }
+                  return doc;
+                }, onRejected).then(onFulfilled, onRejected);
+            }
+            return query;
+          };
+          return {
+            entered: entered.promise,
+            release: () => proceed.resolve(),
+            restore: () => { model.findOne = original; },
+          };
+        };
+        try {
+          // 1a. Controlled Order A (setSpaStatus active=false commits first while booking already passed publicSpaScope/Service).
+          const lockOrderABefore = await Appointment.countDocuments(scope);
+          const lockOrderAKey = randomUUID();
+          const lockBookingPause = pauseOnceAfterFindOne(
+            Service,
+            args => String(args[0]?._id) === String(svc._id) && String(args[0]?.spaId) === String(publicSpa._id),
+          );
+          try {
+            const bookingPromise = reservePublicBooking(
+              { serviceId: String(svc._id), name: 'Lock order A guest', phone: '0944444441', startAt: atHour(14) },
+              null,
+              lockOrderAKey,
+            );
+            void bookingPromise.catch(() => {});
+            await lockBookingPause.entered;
+            const lockResult = await platformSpaOperation(raceAdmin, 'setSpaStatus', { spaId: String(publicSpa._id), active: false }, randomUUID());
+            assert.equal(lockResult.ok, true);
+            assert.equal((await Spa.findById(publicSpa._id))!.active, false);
+            lockBookingPause.release();
+            await assert.rejects(bookingPromise, (e: any) => e.status === 403);
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0944444441' }), 0);
+            assert.equal(await Appointment.countDocuments(scope), lockOrderABefore);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: lockOrderAKey }), 0);
+          } finally {
+            lockBookingPause.release();
+            lockBookingPause.restore();
+          }
+
+          // 1b. Controlled Order B (booking commits first while setSpaStatus tx is open before Control lock; then lock revokes sessions and skips pending notifications).
+          await platformSpaOperation(raceAdmin, 'setSpaStatus', { spaId: String(publicSpa._id), active: true }, randomUUID());
+          await Session.create({
+            spaId: publicSpa._id,
+            userId: person._id,
+            tokenHash: randomUUID(),
+            expiresAt: new Date(Date.now() + 60000),
+          });
+          const lockOrderBBefore = await Appointment.countDocuments(scope);
+          const lockOrderBKey = randomUUID();
+          const adminLockKey = randomUUID();
+          const adminLockPause = pauseOnceAfterFindOne(
+            PlatformRequest,
+            args => String(args[0]?.actorId) === raceAdmin.id && args[0]?.key === adminLockKey,
+          );
+          try {
+            const adminLockPromise = platformSpaOperation(raceAdmin, 'setSpaStatus', { spaId: String(publicSpa._id), active: false }, adminLockKey);
+            void adminLockPromise.catch(() => {});
+            await adminLockPause.entered;
+            const committedBooking = await reservePublicBooking(
+              { serviceId: String(svc._id), name: 'Lock order B guest', phone: '0944444442', startAt: atHour(14) },
+              null,
+              lockOrderBKey,
+            );
+            assert.ok(committedBooking!.appointmentId);
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0944444442' }), 1);
+            assert.equal(await Appointment.countDocuments(scope), lockOrderBBefore + 1);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: lockOrderBKey }), 1);
+            assert.ok((await Session.countDocuments(scope)) >= 1);
+            assert.ok((await Notification.countDocuments({ ...scope, appointmentId: committedBooking!.appointmentId, pushState: 'PENDING' })) >= 1);
+            adminLockPause.release();
+            const adminLockResult = await adminLockPromise;
+            assert.equal(adminLockResult.ok, true);
+            assert.equal((await Spa.findById(publicSpa._id))!.active, false);
+            assert.equal(await Session.countDocuments(scope), 0);
+            assert.equal(await Notification.countDocuments({ ...scope, appointmentId: committedBooking!.appointmentId, pushState: 'PENDING' }), 0);
+            assert.ok((await Notification.countDocuments({ ...scope, appointmentId: committedBooking!.appointmentId, pushState: 'SKIPPED' })) >= 1);
+          } finally {
+            adminLockPause.release();
+            adminLockPause.restore();
+          }
+
+          // 1c. Unscripted concurrent race (setSpaStatus active=false vs reservePublicBooking).
+          await platformSpaOperation(raceAdmin, 'setSpaStatus', { spaId: String(publicSpa._id), active: true }, randomUUID());
+          await Session.create({
+            spaId: publicSpa._id,
+            userId: person._id,
+            tokenHash: randomUUID(),
+            expiresAt: new Date(Date.now() + 60000),
+          });
+          const appointmentsBeforeLockRace = await Appointment.countDocuments(scope);
+          const lockRaceKey = randomUUID();
+          const [lockOutcome, bookingOutcome] = await Promise.allSettled([
+            platformSpaOperation(raceAdmin, 'setSpaStatus', { spaId: String(publicSpa._id), active: false }, randomUUID()),
+            reservePublicBooking({ serviceId: String(svc._id), name: 'Lock race guest', phone: '0944444444', startAt: atHour(14) }, null, lockRaceKey),
+          ]);
+          assert.equal(lockOutcome.status, 'fulfilled');
+          assert.equal((await Spa.findById(publicSpa._id))!.active, false);
+          assert.equal(await Session.countDocuments(scope), 0);
+          assert.equal(await Notification.countDocuments({ ...scope, pushState: 'PENDING' }), 0);
+          if (bookingOutcome.status === 'rejected') {
+            assert.equal((bookingOutcome.reason as any)?.status, 403);
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0944444444' }), 0);
+            assert.equal(await Appointment.countDocuments(scope), appointmentsBeforeLockRace);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: lockRaceKey }), 0);
+          } else {
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0944444444' }), 1);
+            assert.equal(await Appointment.countDocuments(scope), appointmentsBeforeLockRace + 1);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: lockRaceKey }), 1);
+            assert.equal(await Notification.countDocuments({ ...scope, appointmentId: bookingOutcome.value!.appointmentId, pushState: 'PENDING' }), 0);
+            assert.ok((await Notification.countDocuments({ ...scope, appointmentId: bookingOutcome.value!.appointmentId, pushState: 'SKIPPED' })) >= 1);
+          }
+          const lockedBlockedKey = randomUUID();
+          const lockedAppointments = await Appointment.countDocuments(scope);
+          await assert.rejects(
+            reservePublicBooking({ serviceId: String(svc._id), name: 'After lock guest', phone: '0933333333', startAt: atHour(14) }, null, lockedBlockedKey),
+            (e: any) => e.status === 403,
+          );
+          assert.equal(await Customer.countDocuments({ ...scope, phone: '0933333333' }), 0);
+          assert.equal(await Appointment.countDocuments(scope), lockedAppointments);
+          assert.equal(await Idempotency.countDocuments({ ...scope, key: lockedBlockedKey }), 0);
+
+          // 2a. Controlled Order A (updateSpa publicEnabled=false commits first while booking already passed publicSpaScope/Service).
+          await platformSpaOperation(raceAdmin, 'setSpaStatus', { spaId: String(publicSpa._id), active: true }, randomUUID());
+          const disableOrderABefore = await Appointment.countDocuments(scope);
+          const disableOrderAKey = randomUUID();
+          const disableBookingPause = pauseOnceAfterFindOne(
+            Service,
+            args => String(args[0]?._id) === String(svc._id) && String(args[0]?.spaId) === String(publicSpa._id),
+          );
+          try {
+            const bookingPromise = reservePublicBooking(
+              { serviceId: String(svc._id), name: 'Disable order A guest', phone: '0922222221', startAt: atHour(15) },
+              null,
+              disableOrderAKey,
+            );
+            void bookingPromise.catch(() => {});
+            await disableBookingPause.entered;
+            await platformSpaOperation(
+              raceAdmin,
+              'updateSpa',
+              { spaId: String(publicSpa._id), name: 'Public booking fixture', slug: `public-race-${randomUUID().slice(0, 12)}`, publicEnabled: false },
+              randomUUID(),
+            );
+            assert.equal((await Spa.findById(publicSpa._id))!.publicEnabled, false);
+            disableBookingPause.release();
+            await assert.rejects(bookingPromise, (e: any) => e.status === 403);
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0922222221' }), 0);
+            assert.equal(await Appointment.countDocuments(scope), disableOrderABefore);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: disableOrderAKey }), 0);
+          } finally {
+            disableBookingPause.release();
+            disableBookingPause.restore();
+          }
+
+          // 2b. Controlled Order B (booking commits first while updateSpa tx is open before Control lock).
+          await platformSpaOperation(
+            raceAdmin,
+            'updateSpa',
+            { spaId: String(publicSpa._id), name: 'Public booking fixture', slug: `public-race-${randomUUID().slice(0, 12)}`, publicEnabled: true },
+            randomUUID(),
+          );
+          const disableOrderBBefore = await Appointment.countDocuments(scope);
+          const disableOrderBKey = randomUUID();
+          const adminDisableKey = randomUUID();
+          const adminDisablePause = pauseOnceAfterFindOne(
+            PlatformRequest,
+            args => String(args[0]?.actorId) === raceAdmin.id && args[0]?.key === adminDisableKey,
+          );
+          try {
+            const adminDisablePromise = platformSpaOperation(
+              raceAdmin,
+              'updateSpa',
+              { spaId: String(publicSpa._id), name: 'Public booking fixture', slug: `public-race-${randomUUID().slice(0, 12)}`, publicEnabled: false },
+              adminDisableKey,
+            );
+            void adminDisablePromise.catch(() => {});
+            await adminDisablePause.entered;
+            const committedBooking = await reservePublicBooking(
+              { serviceId: String(svc._id), name: 'Disable order B guest', phone: '0922222223', startAt: atHour(15) },
+              null,
+              disableOrderBKey,
+            );
+            assert.ok(committedBooking!.appointmentId);
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0922222223' }), 1);
+            assert.equal(await Appointment.countDocuments(scope), disableOrderBBefore + 1);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: disableOrderBKey }), 1);
+            adminDisablePause.release();
+            const adminDisableResult = await adminDisablePromise;
+            assert.equal(adminDisableResult.ok, true);
+            assert.equal((await Spa.findById(publicSpa._id))!.publicEnabled, false);
+          } finally {
+            adminDisablePause.release();
+            adminDisablePause.restore();
+          }
+
+          // 2c. Unscripted concurrent race (updateSpa publicEnabled=false vs reservePublicBooking).
+          await platformSpaOperation(
+            raceAdmin,
+            'updateSpa',
+            { spaId: String(publicSpa._id), name: 'Public booking fixture', slug: `public-race-${randomUUID().slice(0, 12)}`, publicEnabled: true },
+            randomUUID(),
+          );
+          const appointmentsBeforeDisableRace = await Appointment.countDocuments(scope);
+          const disableRaceKey = randomUUID();
+          const [disableOutcome, publicBookingOutcome] = await Promise.allSettled([
+            platformSpaOperation(
+              raceAdmin,
+              'updateSpa',
+              { spaId: String(publicSpa._id), name: 'Public booking fixture', slug: `public-race-${randomUUID().slice(0, 12)}`, publicEnabled: false },
+              randomUUID(),
+            ),
+            reservePublicBooking({ serviceId: String(svc._id), name: 'Public disable race guest', phone: '0922222222', startAt: atHour(15) }, null, disableRaceKey),
+          ]);
+          assert.equal(disableOutcome.status, 'fulfilled');
+          assert.equal((await Spa.findById(publicSpa._id))!.publicEnabled, false);
+          if (publicBookingOutcome.status === 'rejected') {
+            assert.equal((publicBookingOutcome.reason as any)?.status, 403);
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0922222222' }), 0);
+            assert.equal(await Appointment.countDocuments(scope), appointmentsBeforeDisableRace);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: disableRaceKey }), 0);
+          } else {
+            assert.equal(await Customer.countDocuments({ ...scope, phone: '0922222222' }), 1);
+            assert.equal(await Appointment.countDocuments(scope), appointmentsBeforeDisableRace + 1);
+            assert.equal(await Idempotency.countDocuments({ ...scope, key: disableRaceKey }), 1);
+          }
+          const disabledBlockedKey = randomUUID();
+          const disabledAppointments = await Appointment.countDocuments(scope);
+          await assert.rejects(
+            reservePublicBooking({ serviceId: String(svc._id), name: 'After disable guest', phone: '0911111111', startAt: atHour(15) }, null, disabledBlockedKey),
+            (e: any) => e.status === 403,
+          );
+          assert.equal(await Customer.countDocuments({ ...scope, phone: '0911111111' }), 0);
+          assert.equal(await Appointment.countDocuments(scope), disabledAppointments);
+          assert.equal(await Idempotency.countDocuments({ ...scope, key: disabledBlockedKey }), 0);
+        } finally {
+          await PlatformAudit.deleteMany({ actorId: raceAdmin.id });
+          await PlatformRequest.deleteMany({ actorId: raceAdmin.id });
+          await PlatformAdmin.deleteOne({ _id: raceAdmin.id });
+        }
+
+        delete process.env.PUBLIC_SPA_ID;
+        await assert.rejects(
+          reservePublicBooking({ serviceId: String(svc._id), name: 'Unconfigured guest', phone: '0955555555', startAt: atHour(13) }, null, randomUUID()),
+          (e: any) => e.status === 403,
+        );
+      } finally {
+        if (previousPublicSpa === undefined) delete process.env.PUBLIC_SPA_ID;
+        else process.env.PUBLIC_SPA_ID = previousPublicSpa;
+      }
     });
     await assert.rejects(call('customer', { name: 'Duplicate', phone: '+84 900 000 000' }), /Số điện thoại đã tồn tại/);
     await call('updateCustomer', { id: customer.id, name: 'Updated', phone: '0900000000' });
     await call('updateService', { id: service.id, name: 'Updated service', price: 350000, duration: 60 });
     await assert.rejects(operate(employee, 'updateService', { id: service.id, name: 'Denied', price: 1, duration: 5 }, randomUUID()));
-    const phoneAccount = await call('user', { name: 'Phone staff', phone: '0989000002', password: randomUUID() });
-    assert.equal((await User.findById(phoneAccount.id))!.email, undefined);
-    await assert.rejects(call('user', { name: 'Duplicate', phone: '+84 989 000 002', password: randomUUID() }), /Số điện thoại đã tồn tại/);
-    await assert.rejects(call('user', { name: 'Missing phone', password: randomUUID() }));
-    await call('updateUser', { id: String(staff._id), name: 'Updated staff', phone: '0989000001', cashier: false });
+    await t.test('staff phone login accepts a unique fixture identity and rejects normalized duplicates',()=>staffPhoneIntegration(actor));
+    await call('updateUser', { id: String(staff._id), name: 'Updated staff', phone: await availableFixtureStaffPhone(), cashier: false });
     await call('userStatus', { id: String(staff._id), active: false });
     await assert.rejects(operate(employee, 'customer', { name: 'Denied', phone: '0911111111' }, randomUUID()));
     await call('userStatus', { id: String(staff._id), active: true });
@@ -1593,7 +1930,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       audit: await Audit.countDocuments({ spaId }), keys: await Idempotency.countDocuments({ spaId }),
       control: (await Control.findOne({ spaId }))!.revision,
     });
-    const cashierRecord = await call('user', { name: 'Cashier test', phone: '0989000003', password: randomUUID(), cashier: true });
+    const cashierRecord = await call('user', { name: 'Cashier test', phone: await availableFixtureStaffPhone(), password: randomUUID(), cashier: true });
     const cashier: Actor = { ...employee, id: cashierRecord.id, cashier: true };
 
     await t.test('quyền lấy lại từ DB; STAFF/thu ngân không sửa giao dịch, MANAGER chưa được hỗ trợ', async () => {
@@ -1945,10 +2282,15 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const foreignImageId = await upload(String(otherSpa._id));
       const input = { name: 'Photo product', sku: randomUUID(), sizeMl: 100, price: 100000, imageUrl: `/api/product-images/${imageId}` };
       const product = await call('product', input);
-      assert.equal((await Product.findById(product.id))!.imageUrl, input.imageUrl);
+      assert.equal((await Product.findById(product.id))!.imageUrl, `/api/product-images/v2/${imageId}`);
       await assert.rejects(call('updateProduct', { ...input, id: product.id, imageUrl: `/api/product-images/${foreignImageId}` }), status(400));
       await assert.rejects(operate(employee, 'updateProduct', { ...input, id: product.id }, randomUUID()), status(403));
-      const response = await productImageGET(new Request('http://localhost/image'), { params: Promise.resolve({ id: imageId }) });
+      const previousPublicSpa = process.env.PUBLIC_SPA_ID;
+      process.env.PUBLIC_SPA_ID = String(spaId);
+      await Spa.updateOne({ _id: spaId }, { $set: { publicEnabled: true } });
+      let response: Response;
+      try { response = await productImageGET(new Request('http://localhost/image'), { params: Promise.resolve({ id: imageId }) }); }
+      finally { if (previousPublicSpa === undefined) delete process.env.PUBLIC_SPA_ID; else process.env.PUBLIC_SPA_ID = previousPublicSpa; }
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('content-type'), 'image/jpeg');
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
@@ -2103,7 +2445,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const assignedToOtherPayroll=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:{$exists:false}},{$set:{payrollId:otherPayroll._id}});
       assert.equal(assignedToOtherPayroll.matchedCount,1);
       const draftBeforeForeignOwnerReject=(await Payroll.findById(draft.id))!.toObject();
-      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/hoa hồng đã thay đổi/i);
+      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/Số tiền đã thay đổi/i);
       assert.deepEqual((await Payroll.findById(draft.id))!.toObject(),draftBeforeForeignOwnerReject,'approval must leave the draft unchanged when a snapshot ledger belongs to another payroll');
       assert.ok((await Payroll.findById(otherPayroll._id))!.invoiceLineCommissionIds.some((id:any)=>String(id)===String(retryOwnedLineId)),'foreign payroll snapshot retains the ledger ID');
       assert.equal(String((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId),String(otherPayroll._id),'rejected approval must not reassign a ledger from another payroll');
@@ -2303,7 +2645,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await add(SharedSaleCommission,37500,'PAYMENT');
       const query=(view:string)=>payrollQuery(new URLSearchParams({month,employee:staffId,view}));
       const stale=await readPayroll(actor,query('salary'));
-      assert.equal(stale.rows[0].commissionTotal,100000);assert.equal(stale.rows[0].latestCommissionTotal,302500);assert.equal(stale.rows[0].needsRecalculation,true);
+      assert.equal(stale.rows[0].commissionTotal,302500);assert.equal(stale.rows[0].total,5502500);assert.equal(stale.rows[0].latestCommissionTotal,302500);assert.equal(stale.rows[0].needsRecalculation,true);
       await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:5300000}),status(409));
       for(let i=0;i<2;i++) await call('savePayroll',{id:draft.id,staffId,month});
       const updated=(await Payroll.findById(draft.id))!;
@@ -2741,6 +3083,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
         await assert.rejects(call(action,data));
       }
     });
+    await t.test('late invoice business date: revenue, commissions, automatic drafts, receipt preservation and settled locks',()=>invoiceBusinessDateIntegration(extraSpaIds));
     await t.test('package advisor replacement: preservation, rounding, chain, payroll, race and rollback',()=>invoiceReplacementIntegration(extraSpaIds));
     await t.test('P2 replacement: real transfer, distinct ledger timestamps, payroll periods and scoped legacy migration',()=>invoiceReplacementP2Integration(extraSpaIds));
   } finally {

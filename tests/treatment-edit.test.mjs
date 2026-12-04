@@ -70,5 +70,5 @@ test('new catalog selection cannot contradict used service, quota or package typ
 });
 
 test('catalog package corrections preserve visits, signatures and money, validate source and roll back audit failures (model doubles)',()=>{
-  execFileSync(process.execPath,['--import','tsx',fileURLToPath(new URL('./treatment-package-fixture.ts',import.meta.url))],{stdio:'pipe',timeout:15000});
+  execFileSync(process.execPath,['--import','tsx','--experimental-test-module-mocks',fileURLToPath(new URL('./treatment-package-fixture.ts',import.meta.url))],{env:{...process.env,MONGODB_URI:'',SPACARE_ENV:'',VERCEL:'',VERCEL_ENV:''},stdio:'pipe',timeout:15000});
 });

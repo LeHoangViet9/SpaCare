@@ -26,6 +26,17 @@ export default function PayrollPanel({ user, section, today, refreshKey, onOpen,
   const [retry, setRetry] = useState(0);
   const [serviceSearch, setServiceSearch] = useState('');
   const [servicePage, setServicePage] = useState(1);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') setRetry(value => value + 1); };
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const query = new URLSearchParams({ month, employee, view: section, page: String(page), leavePage: String(leavePage), workPage:String(workPage) }).toString();
   useEffect(() => {
     const controller = new AbortController(); setLoading(true); setError('');

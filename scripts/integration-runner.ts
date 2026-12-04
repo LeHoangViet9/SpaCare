@@ -7,7 +7,24 @@ import {
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const composeFile = fileURLToPath(new URL('../compose.yaml', import.meta.url));
-const compose = ['compose', '--project-directory', root, '--file', composeFile, '--project-name', 'spacare-invoice-replacement'];
+export const INTEGRATION_PROJECT = 'spacare-platform-spa-admin';
+export const INTEGRATION_VOLUME = 'spacare-platform-spa-admin_platform_spa_admin_mongo';
+const compose = ['compose', '--project-directory', root, '--file', composeFile, '--project-name', INTEGRATION_PROJECT];
+
+// Validate the resolved Compose topology before starting anything or preparing indexes.
+export function assertIntegrationCompose(raw: string) {
+  let config;
+  try { config = JSON.parse(raw); } catch { throw new Error('BLOCKED [COMPOSE_TARGET]: Không đọc được cấu hình Compose đã resolve.'); }
+  const mongo = config?.services?.mongo, ports = mongo?.ports, mounts = mongo?.volumes;
+  const volume = config?.volumes?.platform_spa_admin_mongo;
+  if (config?.name !== INTEGRATION_PROJECT || ports?.length !== 1
+    || ports[0].host_ip !== '127.0.0.1' || String(ports[0].published) !== '27019' || Number(ports[0].target) !== 27019
+    || ports[0].protocol !== 'tcp' || !Array.isArray(mounts)
+    || mounts.filter((mount: { target?: string }) => mount.target === '/data/db').length !== 1
+    || !mounts.some((mount: { type?: string; source?: string; target?: string }) => mount.type === 'volume' && mount.source === 'platform_spa_admin_mongo' && mount.target === '/data/db')
+    || volume?.name !== INTEGRATION_VOLUME || volume?.external)
+    throw new Error('BLOCKED [COMPOSE_TARGET]: Chỉ dùng project/volume spa-admin riêng và loopback:27019; không dùng tài nguyên checkout gốc.');
+}
 
 type Command = { env: NodeJS.ProcessEnv; timeout: number; inherit?: boolean };
 type CommandResult = { code: number; output: string };
@@ -61,7 +78,7 @@ export async function prepareIntegrationDatabase(env: NodeJS.ProcessEnv) {
         if (Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 1000));
       }
     }
-    if (!ready) throw new Error('BLOCKED [MONGO_NOT_READY]: Không kết nối được MongoDB rs0 PRIMARY tại 127.0.0.1:27018 trong 60 giây. Kiểm tra container, cổng và quá trình bầu PRIMARY.');
+    if (!ready) throw new Error('BLOCKED [MONGO_NOT_READY]: Không kết nối được MongoDB rs0 PRIMARY tại 127.0.0.1:27019 trong 60 giây. Kiểm tra container, cổng và quá trình bầu PRIMARY.');
     // No writes until the environment, connected host/database and rs0 primary are verified.
     const { allModels } = await import('../src/lib/models');
     try {
@@ -111,8 +128,10 @@ export async function runIntegration({ env: inherited = process.env, run = runCo
     throw new Error('BLOCKED [DOCKER_CONTEXT]: Chỉ dùng Docker daemon local (npipe/unix/loopback), không dùng context remote.');
   await check('docker', ['info', '--format', '{{.ServerVersion}}'], 'DOCKER_DAEMON', 'Docker daemon chưa sẵn sàng; mở Docker Desktop hoặc khởi động Docker Engine');
   await check('docker', ['compose', 'version'], 'DOCKER_COMPOSE', 'Cần Docker Compose v2 hỗ trợ up --wait');
+  const config = await check('docker', [...compose, 'config', '--format', 'json'], 'COMPOSE_CONFIG', 'Không resolve được cấu hình Compose riêng của spa-admin');
+  assertIntegrationCompose(config);
   log('Khởi động MongoDB từ compose.yaml và đợi healthcheck…');
-  await check('docker', [...compose, 'up', '--detach', '--wait', '--wait-timeout', '90', 'mongo'], 'MONGO_START', 'Không khởi động được MongoDB test; kiểm tra image mongo:8.0, cổng 27018 và container cùng project', 180_000);
+  await check('docker', [...compose, 'up', '--detach', '--wait', '--wait-timeout', '90', 'mongo'], 'MONGO_START', 'Không khởi động được MongoDB test; kiểm tra image mongo:8.0, cổng 27019 và container cùng project', 180_000);
   log('Khởi tạo/kiểm tra replica set rs0…');
   await check('docker', [...compose, 'run', '--rm', '--no-deps', 'mongo-init'], 'RS_INIT', 'Không khởi tạo/kiểm tra được rs0; giữ nguyên volume để kiểm tra', 60_000);
   log('Đợi PRIMARY, xác minh spacare_test và chuẩn bị collections/indexes test…');

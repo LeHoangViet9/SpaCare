@@ -1,4 +1,8 @@
-import {productCommissionTarget,productSnapshots} from './product-commission-rules';
+import {productCommissionSourceId} from './product-commission';
+import {invoiceCommissionDate, moveInvoiceCommissionPeriod} from './commission-business-date';
+import {nextOpenPayrollMonth} from './commission-period';
+import {settledCommissionLedgerIdSet} from './commission-settlement';
+import {productCommissionShares} from './product-commission-rules';
 import mongoose, {type ClientSession} from 'mongoose';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
@@ -196,28 +200,38 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   for(const g of saleParts)if(g.target!==g.amount)commissionChanges.push({...g,category:'PACKAGE_SALE',delta:g.target-g.amount});
   let productTarget=invoice.productCommissionAccrued||0;
   if(invoice.productCommissionVersion===1){
-    ensure(invoice.productSellerId,'Thiếu người bán sản phẩm gốc.',409);
+    const original=productCommissionShares(before);
     const productPool=[...productGroups.values()].reduce((n,g)=>n+g.amount,0);
-    ensure(productPool===productTarget&&[...productGroups.values()].every(g=>String(g.staffId)===String(invoice.productSellerId)),'Ledger hoa hồng sản phẩm không khớp nguồn gốc; cần đối soát.',409);
+    ensure(productPool===productTarget && [...productGroups.values()].every(g=>g.amount===(original.shares.find(s=>s.staffId===String(g.staffId))?.target||0)), 'Ledger hoa hồng sản phẩm không khớp nguồn gốc; cần đối soát.',409);
     const candidate={...before,...(content?.patch||{}),total:newTotal,paid:balance!.paid,financialRevision:1};
-    const computed=productCommissionTarget(candidate);
+    const computed=productCommissionShares(candidate);
     productTarget=d.mode==='VOID'?0:computed.target;
-    const delta=productTarget-productPool;
-    if(delta)commissionChanges.push({staffId:invoice.productSellerId,staffName:invoice.productSellerName,
-      category:'PRODUCT_SALE',amount:productPool,target:productTarget,delta,
-      productItems:productSnapshots(candidate).length?computed.products:productSnapshots(before),productReceived:computed.received,
-      ids:[...productGroups.values()].flatMap(g=>g.ids)});
+    const staffIds=new Set([...productGroups.keys(),...computed.shares.map(s=>s.staffId)]);
+    for(const staffId of staffIds){
+      const group=productGroups.get(staffId),share=computed.shares.find(s=>s.staffId===staffId);
+      const target=d.mode==='VOID'?0:share?.target||0, amount=group?.amount||0, delta=target-amount;
+      if(delta)commissionChanges.push({staffId,staffName:share?.staffName||group?.staffName,
+        category:'PRODUCT_SALE',amount,target,delta,
+        productItems:share?.products||original.shares.find(s=>s.staffId===staffId)?.products||[],productReceived:share?.received||0,
+        ids:group?.ids||[]});
+    }
   }
   const now=new Date();
-  // Compensations enter the first unclosed month; never alter APPROVED/PAID snapshots.
+  const businessDate=invoiceCommissionDate({...invoice.toObject(),createdAt:correctedDate||invoice.createdAt});
+  const commissionPeriods=dateChanged?await moveInvoiceCommissionPeriod(actor.spaId,{...invoice.toObject(),createdAt:businessDate},invoice.createdAt,session,false):[];
+  // Compensations stay in the invoice business period unless the original ledger
+  // is actually settled in an APPROVED/PAID payroll snapshot.
+  const settledLedgerIds = commissionChanges.length ? await settledCommissionLedgerIdSet(scope, {
+    commission: ledgers.filter(entry => entry.kind === 'commission').map(entry => entry.row),
+    invoiceLineCommission: ledgers.filter(entry => entry.kind === 'line').map(entry => entry.row),
+    saleCommission: ledgers.filter(entry => entry.kind === 'sale').map(entry => entry.row),
+    sharedSaleCommission: ledgers.filter(entry => entry.kind === 'shared').map(entry => entry.row),
+  }, session) : new Set<string>();
   const commissionMonths:Record<string,string>={};
   for(const change of commissionChanges){
-    let month=change.commissionMonth||spaDay(now).slice(0,7);
-    for(let i=0;i<120;i++){
-      if(!await Payroll.exists({...scope,staffId:change.staffId,month,status:{$in:['APPROVED','PAID']}}).session(session))break;
-      const end=monthBounds(month).end;month=spaDay(end).slice(0,7);
-    }
-    ensure(!await Payroll.exists({...scope,staffId:change.staffId,month,status:{$in:['APPROVED','PAID']}}).session(session),'Không tìm thấy kỳ lương mở cho điều chỉnh.',409);
+    let month=change.commissionMonth||spaDay(businessDate).slice(0,7);
+    const hasSettledSource=(change.ids||[]).some((id:unknown)=>settledLedgerIds.has(String(id)));
+    if(hasSettledSource)month=await nextOpenPayrollMonth(actor.spaId,change.staffId,month,session);
     commissionMonths[String(change.staffId)]=month;
   }
   const {context:contentContext,serviceCommissionChanges:_,...contentReview}=content||{};
@@ -229,13 +243,13 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     payments:payments.map(copy),receipts:receipts.map(copy),allocations:allocations.map(copy),cardUses:cardUses.map(copy),
     deposits:deposits.map(copy),cards:cards.map(copy),plans:plans.map(copy),gifts:gifts.map(copy),giftCards:giftCards.map(copy),
     movements:invoiceMovements.map(copy),products:products.map(copy),ledgers:ledgers.map(({kind,row})=>({kind,...copy(row)})),giftFunding,
-    balance:balance!,commissionChanges,commissionMonths,
+    balance:balance!,commissionChanges,commissionMonths,commissionPeriods,
     stockHandling:d.stockHandling,entitlementHandling:d.entitlementHandling,giftHandling:d.giftHandling,
   };
   const after={...before,...(content?.patch||{}),total:newTotal,paid:balance!.paid,adjustmentCredit:balance!.credit,
     status:d.mode==='VOID'?'CANCELLED':invoiceState(newTotal,balance!.paid),...(correctedDate?{createdAt:correctedDate.toISOString(),recordedAt:invoice.recordedAt||invoice.createdAt}:{})};
   const previewToken=createHash('sha256').update(JSON.stringify({before,after,reconciliation})).digest('hex');
-  const changedFields=[...(content?.changedFields||[]),...(dateChanged?['createdAt']:[]),...(newTotal!==invoice.total?['total']:[]),...(balance!.paid!==invoice.paid?['paid']:[]),...(balance!.credit!==(invoice.adjustmentCredit||0)?['adjustmentCredit']:[]),...(receiptChanges.length?['receipts']:[]),...(mistaken?['reversedReceipts']:[])];
+  const changedFields=[...(content?.changedFields||[]),...(dateChanged?['createdAt']:[]),...(commissionPeriods.length?['commissionPeriod']:[]),...(newTotal!==invoice.total?['total']:[]),...(balance!.paid!==invoice.paid?['paid']:[]),...(balance!.credit!==(invoice.adjustmentCredit||0)?['adjustmentCredit']:[]),...(receiptChanges.length?['receipts']:[]),...(mistaken?['reversedReceipts']:[])];
   const noChanges=d.mode==='CORRECT'&&changedFields.length===0&&!balance!.depositReturn&&!balance!.cardReturn&&commissionChanges.length===0;
   const preview={before,after,reconciliation,previewToken,delta:newTotal-invoice.total,changedFields:[...new Set(changedFields)],noChanges};
   if(!commit)return preview;
@@ -270,11 +284,11 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   await returnSource(cardUses,cards,balance!.cardReturn);
   const createdCommissions=[];
   for(const change of commissionChanges){
-    const month=commissionMonths[String(change.staffId)],earnedAt=month===spaDay(now).slice(0,7)?now:monthBounds(month).start;
+    const month=commissionMonths[String(change.staffId)],earnedAt=month===spaDay(businessDate).slice(0,7)?businessDate:monthBounds(month).start;
     const values={...scope,staffId:change.staffId,staffName:change.staffName,serviceId:change.serviceId||invoice.serviceId,serviceName:change.serviceName||invoice.description,customerId:invoice.customerId,invoiceId:invoice._id,amount:change.delta,earnedAt,sourceType:'INVOICE_ADJUSTMENT',sourceId:adjustmentId};
     const lineId=new mongoose.Types.ObjectId();
     const row=change.category==='PRODUCT_SALE'
-      ? (await SaleCommission.create([{...scope,staffId:change.staffId,staffName:change.staffName,customerId:invoice.customerId,invoiceId:invoice._id,category:'PRODUCT_SALE',productItems:change.productItems,productReceived:change.productReceived,rate:5,amount:change.delta,earnedAt,sourceType:'PRODUCT_INVOICE_ADJUSTMENT',sourceId:adjustmentId,adjustmentId,originalLedgerIds:change.ids}],{session}))[0]
+      ? (await SaleCommission.create([{...scope,staffId:change.staffId,staffName:change.staffName,customerId:invoice.customerId,invoiceId:invoice._id,category:'PRODUCT_SALE',productItems:change.productItems,productReceived:change.productReceived,rate:5,amount:change.delta,earnedAt,sourceType:'PRODUCT_INVOICE_ADJUSTMENT',sourceId:productCommissionSourceId('PRODUCT_INVOICE_ADJUSTMENT',String(adjustmentId),String(change.staffId)),adjustmentId,originalLedgerIds:change.ids}],{session}))[0]
       : change.category==='PACKAGE_SALE'
       ? (await SharedSaleCommission.create([{...values,shareCount:saleParts.length}],{session}))[0]
       : (await InvoiceLineCommission.create([{...values,lineId,sourceId:lineId,adjustmentId,originalLedgerIds:change.ids}],{session}))[0];
@@ -321,13 +335,15 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   if(invoice.productCommissionVersion===1)invoice.productCommissionAccrued=productTarget;
   await invoice.save({session});
   // createdAt is immutable under Mongoose timestamps; update only the invoice's
-  // displayed issue date explicitly. Never move receipt day or commission earnedAt.
+  // business issue date explicitly; move only unsettled commission periods when
+  // the invoice date changed. Receipt dates and operational timestamps stay independent.
+  if(dateChanged)await moveInvoiceCommissionPeriod(actor.spaId,{...invoice.toObject(),createdAt:businessDate},invoice.createdAt,session);
   if(correctedDate)await Invoice.updateOne({...scope,_id:invoice._id},{$set:{createdAt:correctedDate,recordedAt:invoice.recordedAt||invoice.createdAt}},{session,timestamps:false,overwriteImmutable:true});
   const savedAfter={...copy(invoice),...(correctedDate?{createdAt:correctedDate,recordedAt:invoice.recordedAt||invoice.createdAt}:{})};
   await InvoiceAdjustment.create([{...scope,_id:adjustmentId,invoiceId:invoice._id,customerId:invoice.customerId,actorId:actor.id,mode:d.mode,reason:d.reason,
     before,after:savedAfter,delta:preview.delta,reconciliation:{...reconciliation,changedFields:preview.changedFields,createdCommissions,createdReceiptReversals},previousAdjustmentId:before.lastAdjustmentId}],{session});
   await Audit.create([{...scope,actorId:actor.id,action:d.mode==='VOID'?'voidInvoice':'correctInvoice',targetId:invoice._id,
-    details:{invoiceId:String(invoice._id),adjustmentId,reason:d.reason,mistakenReceiptsConfirmed:mistaken?true:undefined,before,after:savedAfter,delta:preview.delta,changedFields:preview.changedFields,reconciliation:{...reconciliation,createdCommissions,createdReceiptReversals}}}],{session});
+    details:{invoiceId:String(invoice._id),adjustmentId,reason:d.reason,mistakenReceiptsConfirmed:mistaken?true:undefined,before,after:savedAfter,delta:preview.delta,changedFields:preview.changedFields,reconciliation:{...reconciliation,commissionPeriods,createdCommissions,createdReceiptReversals}}}],{session});
   return {id:String(invoice._id),adjustmentId:String(adjustmentId),message:mistaken?'Đã hủy/đối soát hóa đơn và đảo khoản thu nhập nhầm; giữ lịch sử gốc.':'Đã lưu chứng từ điều chỉnh, giữ khoản thu và lịch sử gốc.'};
 }
 

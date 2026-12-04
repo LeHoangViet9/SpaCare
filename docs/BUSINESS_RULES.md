@@ -1,5 +1,62 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-PAYROLL-SNAPSHOT-PERIOD-001 — 02/12/2026
+
+CONFIRMED theo yêu cầu mới nhất (Phương án C): SpaCare hiện chưa áp dụng quy trình chốt lương hàng tháng. Hoa hồng phát sinh mới, hoa hồng điều chỉnh và hoa hồng khi đổi ngày hóa đơn luôn bám theo tháng của ngày nghiệp vụ hóa đơn (`Invoice.createdAt`), **không** tự động đẩy `earnedAt` sang tháng kế tiếp chỉ vì tồn tại bản ghi `Payroll` có `status` `APPROVED`/`PAID`.
+
+CONFIRMED: chỉ bảo vệ đúng các ledger đã thực sự được chốt trong một snapshot bảng lương hợp lệ, và không khóa toàn bộ nhân viên hoặc toàn bộ tháng chỉ dựa trên sự tồn tại của `Payroll` `APPROVED`/`PAID`:
+- **Bằng chứng snapshot thực tế** (`isSettledPayrollSnapshot`): bản ghi `Payroll` `APPROVED`/`PAID` có ít nhất một ledger ID trong `commissionIds` / `invoiceLineCommissionIds` / `saleCommissionIds` / `sharedSaleCommissionIds`, hoặc có ledger đang gắn `payrollId` trỏ về bảng lương đó, hoặc có dấu vết duyệt/chi thực tế (`approvedBy` + `approvedAt` / `paidBy` + `paidAt` / `receiptId`) đối với kỳ có `commissionTotal === 0` và `commissionCount === 0`.
+- Bản ghi `Payroll` cũ chỉ có trạng thái `APPROVED`/`PAID` nhưng **không có bằng chứng ledger snapshot** không làm khóa kỳ hóa đơn, không chặn sửa nội dung/thay tư vấn và không đóng băng số hiển thị trên bảng lương: `readPayroll` / `salaryOverviewRows` tính động hoa hồng và tổng theo `earnedAt` mà không xóa hay sửa trực tiếp bản ghi lịch sử.
+- Khi ledger của chính hóa đơn **đã thực sự thuộc snapshot chốt lương** (có `payrollId` không phải `DRAFT` hoặc nằm trong `*CommissionIds` của payroll `APPROVED`/`PAID`): giữ nguyên bất biến snapshot; chặn đổi tháng/xóa/hủy/thay tư vấn làm thay đổi ledger đã chốt; nếu phát sinh bút toán bù `adjustInvoice` cho chính ledger đã chốt đó thì bút toán bù vẫn đi vào kỳ mở sau các kỳ có snapshot chốt thực sự.
+
+Quy tắc này thay thế phần của `BR-INVOICE-BUSINESS-PERIOD-001` (và các mục `Bút toán bán hàng sau khi chốt lương` trước đó) về việc tự động đẩy khoản mới/điều chỉnh sang tháng mở tiếp theo hoặc khóa toàn bộ tháng/nhân viên chỉ theo `Payroll.status in ['APPROVED', 'PAID']`. Không mở rộng quyền sửa hóa đơn đã thanh toán; mọi giới hạn hiện có của `updateInvoice`/`applyInvoiceAdjustment`/`replacePackageAdvisor` về khoản thu, kho, quyền lợi và chữ ký được giữ nguyên.
+
+## [Đã được cập nhật một phần bởi BR-PAYROLL-SNAPSHOT-PERIOD-001] BR-INVOICE-BUSINESS-PERIOD-001 — 01/12/2026
+
+CONFIRMED theo yêu cầu mới nhất: kỳ doanh thu/hoa hồng hóa đơn theo ngày nghiệp vụ, độc lập thời điểm nhập và thực thu. Với kỳ mở, hóa đơn tháng 11 nhập/thu tháng 12 tạo hoa hồng tháng 11; chuyển ngày qua tháng chuyển các ledger chưa chốt trong cùng transaction và tính lại DRAFT cả hai kỳ. Không đổi createdAt của ledger/payroll, nguồn/amount/ID ledger, lịch sử thu, tồn kho hoặc performedAt chỉ để chuyển kỳ. Giữ quỹ sản phẩm 5% cộng/làm tròn cấp tổng rồi phân bổ tỷ trọng; hai KTV vẫn lưu đủ, hoa hồng cố định chỉ cho người chính.
+
+CONFIRMED: số dự kiến không cần duyệt/chi hoặc bấm cập nhật để thấy số mới. APPROVED/PAID không đổi. PROPOSED kỹ thuật: dùng Invoice.createdAt làm ngày nghiệp vụ theo contract hiện có, recordedAt là nhập liệu, ledger.earnedAt là kỳ được trả; khoản mới/điều chỉnh nhắm kỳ đã chốt đi theo cơ chế kỳ mở đầu tiên hiện có. Chưa có cơ chế an toàn chuyển cả ledger đã gắn payroll chốt: từ chối đổi tháng hóa đơn đó bằng 409 để đối soát, kể cả tham chiếu payroll legacy. Xem [bản đồ ngày, phạm vi và kiểm thử](INVOICE_BUSINESS_DATE.md). Quy tắc mới ưu tiên hơn phần lịch sử mô tả sửa ngày không ảnh hưởng kỳ hoa hồng.
+
+## Nguồn đăng nhập Preview — 01/12/2026
+
+PROPOSED kỹ thuật theo yêu cầu sửa 403: backend giữ kiểm tra nguồn trước xác thực/ghi dữ liệu; chỉ bổ sung HTTPS origin chính xác của deployment/nhánh từ biến hệ thống Vercel khi `VERCEL=1`, `VERCEL_ENV=preview`. Production vẫn chỉ tin `APP_ORIGIN`. Không wildcard Vercel, không tin header Host/Referer để cấp quyền nguồn, không thay mật khẩu/session/quyền tenant hoặc dữ liệu. Chi tiết tại [API](API.md) và [cấu hình Preview](PREVIEW_ORIGIN.md).
+
+## Index bảo vệ throttle đăng nhập — 01/12/2026
+
+PROPOSED kỹ thuật: LoginAttempt cần unique index trên `key` và TTL index `expiresAt=0` trước khi ghi bộ đếm. Setup quản trị đảm bảo index theo cách bổ sung/idempotent, không drop hoặc thay index hiện hữu; tenant và platform login từ chối ghi bộ đếm bằng 503 nếu index không khớp/chưa sẵn sàng. Request đăng nhập không tự tạo index. Không thay đổi chính sách/ngưỡng throttle nghiệp vụ trong nội dung này.
+
+## BR-PLATFORM-IMPORT — 01/12/2026
+
+CONFIRMED: chỉ PLATFORM_ADMIN hoạt động; chọn và hiển thị rõ spa đích, xem trước rồi xác nhận, mọi đọc/ghi giới hạn đúng spa; không tin tenant ID client làm căn cứ quyền. Không nhập credentials/tài khoản nhân viên hoặc tài chính; mặc định không ghi đè. Audit thành công ghi actor/tenant/thời gian/loại/số lượng/mã lô, không chứa nội dung file.
+
+PROPOSED kỹ thuật: create-only cho khách hàng/dịch vụ/sản phẩm; trùng SKIP mặc định hoặc ERROR chặn cả lô, không cập nhật/rollback. Preview 30 phút thuộc actor; commit xác nhận tên spa, đối chiếu lại digest trong transaction, retry lô thành công không ghi lặp. Khóa revision admin/Control, ghi tuần tự và audit nguyên tử; không đổi giá, quy tắc hoa hồng hoặc tồn kho vận hành. Chi tiết khóa trùng/giới hạn xem [PLATFORM_DATA_IMPORT.md](PLATFORM_DATA_IMPORT.md).
+
+## BR-INVOICE-LINE-PEOPLE — 30/11/2026
+
+CONFIRMED: mỗi dòng sản phẩm có người bán riêng, tên lấy từ nhân sự cùng spa đã được backend xác thực. Quỹ sản phẩm vẫn `floor(floor(netPaid × productGross / allGross)/20)` như trước. Chia quỹ theo tỷ trọng thực thu sản phẩm của từng người, phần lẻ ổn định; không làm tròn quỹ riêng từng người hoặc cộng lặp theo số sản phẩm. Dịch vụ giữ đủ danh sách KTV theo thứ tự chọn; hoa hồng cố định chỉ thuộc người đầu, người cùng thực hiện không phát sinh hoa hồng thứ hai. Người thao tác/thu tiền tiếp tục lưu riêng.
+
+PROPOSED kỹ thuật: dùng tỷ trọng gross đã gộp theo staffId, tương đương tỷ trọng thực thu chính xác trước làm tròn vì mọi dòng dùng chung hệ số netPaid/allGross. Phân bổ số nguyên bằng phần nguyên, chia VNĐ còn lại cho số dư lớn nhất, hòa thì staffId chuẩn hóa tăng dần. Tính target cộng dồn rồi ghi delta so ledger của từng người, nên chia đợt/retry không cộng trùng; có thể có bút toán cân lại 1 VNĐ do phần lẻ. Đổi người bán ở form Sửa hóa đơn dùng preview/phiên bản/idempotency và bút toán bù hiện có; khóa nguồn thuộc lương đã chốt giữ nguyên. Không migration hoặc hồi tố hóa đơn thiếu phiên bản hoa hồng sản phẩm.
+
+## BR-CUSTOMER-PHONE-OPTIONAL / BR-PAYROLL-AUTO-DRAFT — 30/11/2026
+
+CONFIRMED: thêm/sửa khách cho phép bỏ số điện thoại, kể cả chuỗi rỗng hoặc khoảng trắng. Giá trị trống không tham gia kiểm trùng; số có nhập giữ chuẩn hóa 0/+84 và 10–11 chữ số, kiểm trùng trong spa, loại chính khách khi sửa. Không đổi yêu cầu số điện thoại đăng nhập nhân viên hoặc đặt lịch công khai.
+
+CONFIRMED: lương nháp tự cập nhật hoa hồng đủ điều kiện khi nguồn bán hàng đổi; không thay lương đã duyệt/chi. PROPOSED kỹ thuật: sau mutation hoa hồng, trong cùng Control transaction, đọc lại bốn ledger theo nhân viên/spa/tháng/quyền sở hữu, thay tổng và danh sách ID của DRAFT rồi audit. Không cộng vào tổng cũ, không ghi qua GET, không bỏ kiểm expectedTotal và tập ledger lúc duyệt. Nghỉ/chính sách thay đổi vẫn giữ kiểm attendanceDigest hiện có. Nếu tổng phải trả âm, giữ guard không cho tổng âm, đánh dấu nháp cần đối soát; không tự đặt cách thu hồi khoản vượt lương.
+
+Sửa kỹ thuật immutable: tự tính DRAFT chỉ gán các tổng, số lượng, danh sách ID ledger, earnedBase/leaveDeduction/total và cờ needsRecalculation qua fillPayroll. Không gán lại snapshot document hoặc các trường `_id`, `spaId`, `createdAt`, `updatedAt`; save trong transaction để Mongoose quản lý updatedAt. Giữ nguyên strict/immutable/timestamps và trạng thái bảng lương.
+
+Đối chiếu 01/12/2026: thay tư vấn gói cũng thuộc mutation tự tính DRAFT. needsRecalculation=false là hợp lệ khi tổng tiền và tập ID ledger đã được tính lại trước commit; không yêu cầu true chỉ vì nguồn vừa thay đổi. Nếu tổng phải trả âm, giữ true để đối soát theo guard hiện có. Trường hợp người còn lại giữ cùng số tiền nhưng thay tập ID vẫn phải cập nhật snapshot. Không bỏ kiểm số tiền/ledger/attendance lúc duyệt; APPROVED/PAID giữ nguyên. Xem [INVOICE_REPLACEMENT.md](INVOICE_REPLACEMENT.md).
+
+## BR-PLATFORM-SPA-001 — 30/11/2026
+
+CONFIRMED bổ sung: createSpa không đưa mật khẩu vào fingerprint nhanh. Retry phải kiểm cả metadata và mật khẩu bằng cơ chế chậm có salt hoặc HMAC có khóa riêng. Suspend giữ event nhưng không tạo reminder/event mới và không gửi dữ liệu từ event đang chờ; spa khác tiếp tục hoạt động. Sửa tên/email/phone OWNER không nhận active; bật/tắt riêng, phiên bản cũ trả 409. Thay quy tắc sửa thông tin/active chung ở mô tả MVP bên dưới.
+
+PROPOSED kỹ thuật: PlatformRequest v2 fingerprint chỉ SHA-256 metadata không có password; credentialHash select:false dùng cùng hash scrypt có salt của lần tạo, chỉ phục vụ so retry, không vào audit/response. Legacy request thiếu version 2 bị từ chối 409. updateOwner và setOwnerStatus đều nhận expectedUpdatedAt; updatedAt được tăng đơn điệu trong Control transaction. Suspend thu hồi Session và chuyển PENDING outbox sang SKIPPED cùng transaction; reactivation không gửi lại event SKIPPED. Producer kiểm Spa active trong transaction; dispatcher kiểm lại ngay trước mỗi lần gửi. Push đã rời máy chủ trước suspend không thể thu hồi.
+
+CONFIRMED: PLATFORM_ADMIN có quyền quản lý spa và OWNER theo phạm vi MVP đã yêu cầu; OWNER/STAFF bị từ chối ở server, không có đăng ký spa công khai. Tạo đúng một OWNER active cùng Spa/Control trong transaction; trùng slug/email/phone hoặc lỗi audit phải rollback. Sửa OWNER phải thuộc đúng spa và giữ role OWNER; không cho đổi spaId hoặc nâng role. Không xóa cứng spa/dữ liệu vận hành. Audit gồm người thao tác, spa mục tiêu, hành động và thời điểm, không mật khẩu/token.
+
+PROPOSED kỹ thuật: tách PlatformAdmin/PlatformSession khỏi User/Session. Spa mới active=true, publicEnabled=false ở giao diện (server yêu cầu boolean tường minh). Tạm ngưng thu hồi mọi tenant session; kích hoạt lại không khôi phục session cũ. Sửa thông tin/active OWNER hoặc lệnh thu hồi phiên xóa session đúng spa/user; không sửa mật khẩu đã lưu. Mọi mutation có Idempotency-Key, khóa PlatformAdmin và Control theo spa trong transaction, revalidate quyền từ DB. Slug được chuẩn hóa chữ thường, 2–63 ký tự a-z/0-9/gạch nối, cấm tên route dành riêng. Email/phone giữ quy tắc global unique đang dùng. Spa legacy thiếu active được coi đang hoạt động, thiếu publicEnabled không công khai; không backfill dữ liệu.
+
 ## Bút toán bán hàng sau khi chốt lương — 29/11/2026
 
 PROPOSED kỹ thuật sửa lỗi trong cơ chế ledger hiện hành: bút toán mới bán gói (một/nhiều người) và sản phẩm cùng dùng kỳ earnedAt đầu tiên từ tháng hiện tại chưa APPROVED/PAID của đúng người/cùng spa. Giữ số tiền, quỹ 5%, chia đều, source/idempotency và thời điểm phiếu tiền; không sửa bảng lương đã chốt. Tránh bút toán âm/dương mới bị kẹt ở tháng đã khóa do payroll chỉ lấy earnedAt trong tháng. Không di chuyển hoặc backfill ledger lịch sử; khoản kẹt đã tồn tại cần đối soát riêng.
@@ -92,7 +149,7 @@ PROPOSED kỹ thuật: GET days OPEN thêm bankIn/bankOut bên cạnh cashIn/cas
 
 CONFIRMED: OWNER chọn KTV mới cho dịch vụ lẻ độc lập đã thực hiện khi nguồn đủ đối soát, điền sẵn KTV hiện hành. Bắt lý do/xem trước/xác nhận; append hoa hồng âm/dương liên kết ledger gốc và audit trước/sau. Không sửa chữ ký/ngày thực hiện/tiền/ngày thu; giữ khóa gói thiếu liên kết và kỳ lương APPROVED/PAID. Quyền đính chính nguồn đã thực hiện là ngoại lệ rõ ràng đối với UI chỉ xem ở BR-INV-EDIT-SCOPE-001, không thay chính sách các phần khác.
 
-PROPOSED kỹ thuật: dùng các guard correctionOnly/technicianOnly hiện có và transaction applyInvoiceAdjustment; không dựng KTV từ ngày hóa đơn, tiền thu hoặc tên dịch vụ. Lương nháp đọc latestCommissionTotal từ ledger bù, đánh dấu needsRecalculation và phải cập nhật nháp trước duyệt; snapshot đã chốt không đổi. Form thiếu editContext không được âm thầm quay về chỉ ngày/tổng/khoản thu: phải tải nguồn đầy đủ hoặc báo lỗi, chưa cho lưu. Cùng form Sửa hóa đơn phục vụ cả nút sửa danh sách và nút đính chính chi tiết. Giữ luồng đính chính buổi gói đã đối soát đầy đủ đang có; không mở gói thiếu nguồn chỉ vì cần hiện KTV.
+PROPOSED kỹ thuật: dùng các guard correctionOnly/technicianOnly hiện có và transaction applyInvoiceAdjustment; không dựng KTV từ ngày hóa đơn, tiền thu hoặc tên dịch vụ. Theo BR-PAYROLL-AUTO-DRAFT mới hơn, lương DRAFT tự tổng hợp ledger bù/tập ID trong transaction, xóa needsRecalculation khi tính thành công; tổng âm vẫn cần đối soát. Snapshot đã chốt không đổi. Form thiếu editContext không được âm thầm quay về chỉ ngày/tổng/khoản thu: phải tải nguồn đầy đủ hoặc báo lỗi, chưa cho lưu. Cùng form Sửa hóa đơn phục vụ cả nút sửa danh sách và nút đính chính chi tiết. Giữ luồng đính chính buổi gói đã đối soát đầy đủ đang có; không mở gói thiếu nguồn chỉ vì cần hiện KTV.
 
 ## BR-INV-EDIT-SCOPE-001 — Giữ khách và loại nội dung khi sửa — 08/11/2026
 

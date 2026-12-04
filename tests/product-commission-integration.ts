@@ -2,7 +2,7 @@ import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import mongoose from 'mongoose';
-import {Spa,User,Control,Customer,Service,PackageTemplate,Product,Invoice,Payment,SaleCommission,Payroll,InvoiceLineCommission} from '../src/lib/models';
+import {Spa,User,Control,Customer,Service,PackageTemplate,Product,Invoice,Payment,SaleCommission,Payroll,InvoiceLineCommission,Audit,Idempotency,CashEntry} from '../src/lib/models';
 import {operate} from '../src/lib/operations';
 import {readPayroll,payrollQuery} from '../src/lib/payroll-read';
 import {commissionExport} from '../src/lib/export-read';
@@ -90,14 +90,14 @@ export async function productCommissionIntegration(extraSpaIds:mongoose.Types.Ob
   const singleRows=await SaleCommission.find({spaId,invoiceId:lateSingle.invoiceId,category:'PACKAGE_SALE'}).lean();
   assert.equal(singleRows.reduce((n,r)=>n+r.amount,0),25);
   assert.equal(singleRows.length,2);
-  assert.ok(singleRows.every(r=>spaDay(r.earnedAt).slice(0,7)>month));
+  assert.ok(singleRows.every(r=>spaDay(r.earnedAt).slice(0,7)===month));
   const latePackage=await call('sellPackage',{customerId,templateId:String(template._id),participantIds:[seller.id,actor.id]});
   await call('payment',{invoiceId:latePackage.invoiceId,...pay(600)});
   await call('refundPackage',{invoiceId:latePackage.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic settled-period package refund'});
   const {SharedSaleCommission}=await import('../src/lib/models');
   const lateRows=await SharedSaleCommission.find({spaId,invoiceId:latePackage.invoiceId}).lean();
   assert.equal(lateRows.reduce((n,r)=>n+r.amount,0),25);
-  assert.ok(lateRows.filter(r=>String(r.staffId)===seller.id).every(r=>spaDay(r.earnedAt).slice(0,7)>month));
+  assert.ok(lateRows.filter(r=>String(r.staffId)===seller.id).every(r=>spaDay(r.earnedAt).slice(0,7)===month));
   assert.equal(JSON.stringify(await Payroll.findOne({spaId,_id:draft.id}).lean()),locked);
   // Explicit release acceptance: 50,000 VND, selected seller != invoice creator,
   // one receipt/ledger on retry, and exactly one contribution to reports/payroll.
@@ -125,4 +125,46 @@ export async function productCommissionIntegration(extraSpaIds:mongoose.Types.Ob
   await call('reverseCash',reverseData,reverseKey);await call('reverseCash',reverseData,reverseKey);
   assert.equal(await sum(releaseBill.id),0);
   assert.equal((await Product.findOne({spaId,_id:products[0]._id}))!.stock,beforeStock-1);
+
+  const sellerA=await User.create({spaId,name:'Line seller A',role:'STAFF',active:true,passwordHash:'synthetic unused',baseSalary:1000000});
+  const sellerB=await User.create({spaId,name:'Line seller B',role:'STAFF',active:true,passwordHash:'synthetic unused',baseSalary:1000000});
+  const draftA=await call('savePayroll',{staffId:String(sellerA._id),month,baseSalary:1000000});
+  const draftB=await call('savePayroll',{staffId:String(sellerB._id),month,baseSalary:1000000});
+  const draftBefore=(await Payroll.findOne({spaId,_id:draftA.id}).lean())!;
+  const immutableDraftFields={_id:draftBefore._id,spaId:draftBefore.spaId,createdAt:draftBefore.createdAt};
+  const multiPeople=await call('productInvoice',{customerId,items:[
+    {productId:String(products[0]._id),quantity:1,unitPrice:1000,productSellerId:String(sellerA._id)},
+    {productId:String(products[1]._id),quantity:1,unitPrice:2000,productSellerId:String(sellerB._id)},
+  ]});
+  const multiPay={invoiceId:multiPeople.id,...pay(3000)},multiKey=randomUUID();
+  // Fail after the DRAFT has been saved, and verify the whole funding/ledger/
+  // payroll/idempotency transaction rolls back, including timestamps.
+  const snapshot=async()=>{
+    const rows:any={};
+    for(const model of [Invoice,Payment,CashEntry,SaleCommission,Payroll,Audit,Idempotency])rows[model.modelName]=await model.find({spaId}).sort({_id:1}).lean();
+    return rows;
+  };
+  const beforeFailure=await snapshot(),originalAuditCreate=Audit.create;
+  (Audit as any).create=async function(...args:any[]){
+    if(args[0]?.[0]?.action==='recalculateDraftPayroll')throw new Error('INJECTED_DRAFT_AUDIT');
+    return (originalAuditCreate as any).apply(this,args);
+  };
+  try { await assert.rejects(call('payment',multiPay,multiKey),/INJECTED_DRAFT_AUDIT/); }
+  finally { Audit.create=originalAuditCreate; }
+  assert.deepEqual(await snapshot(),beforeFailure);
+  await call('payment',multiPay,multiKey);await call('payment',multiPay,multiKey);
+  assert.equal(await sum(multiPeople.id),150);
+  assert.equal((await Payroll.findOne({spaId,_id:draftA.id}))!.total,1000050);
+  assert.equal((await Payroll.findOne({spaId,_id:draftB.id}))!.total,1000100);
+  const draftAfter=(await Payroll.findOne({spaId,_id:draftA.id}).lean())!;
+  assert.deepEqual({_id:draftAfter._id,spaId:draftAfter.spaId,createdAt:draftAfter.createdAt},immutableDraftFields);
+  assert.ok(draftAfter.updatedAt>=draftBefore.updatedAt);
+  const multiDetail=await readInvoice(actor,multiPeople.id);
+  assert.deepEqual(multiDetail.invoice.productItems?.map((line:any)=>line.productSellerName),['Line seller A','Line seller B']);
+  const duo=await call('serviceInvoice',{customerId,items:[{serviceId:String(service._id),total:600,
+    performerId:String(sellerA._id),performerIds:[String(sellerA._id),String(sellerB._id)]}]});
+  assert.equal((await readInvoice(actor,duo.id)).invoice.serviceItems?.[0].performerName,'Line seller A, Line seller B');
+  const duoRows=await InvoiceLineCommission.find({spaId,invoiceId:duo.id}).lean();
+  assert.equal(duoRows.length,1);assert.equal(String(duoRows[0].staffId),String(sellerA._id));assert.equal(duoRows[0].amount,7);
+  assert.deepEqual((await Payroll.findOne({spaId,_id:draftA.id}).lean())!.createdAt,immutableDraftFields.createdAt);
 }

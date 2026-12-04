@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
@@ -8,7 +9,8 @@ import { allModels } from '../src/lib/models';
 import { readReport } from '../src/lib/report-read';
 import { readWorkspace } from '../src/lib/workspace-read';
 import { workspaceQuery } from '../src/lib/workspace-query';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
+const { operate } = await import('../src/lib/operations');
 import { spaDay } from '../src/lib/rules';
 
 // In-memory model doubles only. Any attempt to open a database connection fails.
@@ -106,6 +108,7 @@ for (const model of allModels) {
   catch (error) { for (const key of Object.keys(state)) state[key] = before[key]; throw error; }
 };
 state.User.push({ _id: ownerId, spaId, name: actor.name, role: 'OWNER', active: true });
+state.Spa=[{_id:spaId,active:true}];
 state.Control.push({ _id: 'c'.repeat(24), spaId, revision: 0 });
 const oldBook = { _id: 'd'.repeat(24), spaId, day: oldDay, status: 'CLOSED', opening: 100, expected: 1100, bankNet: 2000, counted: 1100, difference: 0 };
 state.Day.push(clone(oldBook), { _id: 'e'.repeat(24), spaId, day: today, status: 'OPEN', opening: 500 });

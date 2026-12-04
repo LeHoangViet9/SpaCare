@@ -1,4 +1,5 @@
 import mongoose,{type ClientSession} from 'mongoose';
+import {orderedPerformerIds} from './invoice-people';
 import {createHash} from 'node:crypto';
 import {Allocation,Appointment,CashCard,CashCardUse,Commission,Customer,Invoice,InvoiceLineCommission,PackageTemplate,Payment,Payroll,Product,SaleCommission,Service,SharedSaleCommission,StockMovement,Treatment,TreatmentUse,User} from './models';
 import {contentDisplayRecords,contentEqual,contentLineTotal,invoiceContentKinds,type InvoiceContentInput} from './invoice-content-rules';
@@ -22,7 +23,8 @@ export async function invoiceContentContext(spaId:string,invoice:any,session?:Cl
   const movements=await rows(StockMovement,{$or:[{invoiceId:invoice._id},{checkoutInvoiceId:invoice._id}]});
   const ledgers:any[]=[];for(const model of ledgerModels)ledgers.push(...await rows(model,{invoiceId:invoice._id,cancelledAt:{$exists:false}}));
   const ids=ledgers.map(r=>r._id);
-  const payrolls=ids.length?await rows(Payroll,{status:{$in:['DRAFT','APPROVED','PAID']},$or:[...['commissionIds','invoiceLineCommissionIds','saleCommissionIds','sharedSaleCommissionIds'].map(field=>({[field]:{$in:ids}})),...ledgers.filter(l=>l.earnedAt).map(l=>({staffId:l.staffId,month:spaDay(new Date(l.earnedAt)).slice(0,7)}))]}):[];
+  const ledgerPayrollIds=ledgers.map(l=>l.payrollId).filter(Boolean);
+  const payrolls=ids.length?await rows(Payroll,{status:{$in:['DRAFT','APPROVED','PAID']},$or:[...(ledgerPayrollIds.length?[{_id:{$in:ledgerPayrollIds}}]:[]),...['commissionIds','invoiceLineCommissionIds','saleCommissionIds','sharedSaleCommissionIds'].map(field=>({[field]:{$in:ids}}))]}):[];
   const finalizedPayroll=payrolls.some(p=>p.status==='APPROVED'||p.status==='PAID')||ledgers.some(l=>l.payrollId&&!payrolls.some(p=>sid(p._id)===sid(l.payrollId)&&p.status==='DRAFT'));
   const settled=ledgers.some(r=>r.payrollId)||finalizedPayroll;
   const financialHistory=payments.length+allocations.length+cardUses.length>0||!!invoice.refunded||!!invoice.adjustmentCredit;
@@ -39,8 +41,8 @@ export async function invoiceContentContext(spaId:string,invoice:any,session?:Cl
   });
   const client={customerId:String(invoice.customerId),description:invoice.description||'',dueDate:invoice.dueDate||null,promotion:invoice.promotion||'',consultantId:sid(invoice.consultantId),
     participantIds:(invoice.saleParticipants?.length?invoice.saleParticipants.map((p:any)=>String(p.staffId)):invoice.sellerId?[String(invoice.sellerId)]:[]),
-    serviceItems:serviceRows.map((r:any,index:number)=>({key:r.lineId||'service-'+index,sourceIndex:index,serviceId:String(r.serviceId),total:r.total,performerId:sid(r.performerId)})),
-    productItems:productRows.map((r:any,index:number)=>({key:r.lineId||'product-'+index,sourceIndex:index,productId:String(r.productId),quantity:r.quantity,unitPrice:r.unitPrice})),
+    serviceItems:serviceRows.map((r:any,index:number)=>({key:r.lineId||'service-'+index,sourceIndex:index,serviceId:String(r.serviceId),total:r.total,performerId:sid(r.performerId),...(r.performerIds?.length?{performerIds:r.performerIds.map(String)}:{})})),
+    productItems:productRows.map((r:any,index:number)=>({key:r.lineId||'product-'+index,sourceIndex:index,productId:String(r.productId),quantity:r.quantity,unitPrice:r.unitPrice,...(r.productSellerId||invoice.productSellerId?{productSellerId:String(r.productSellerId||invoice.productSellerId)}:{})})),
     packageItems:packageRows.map((r:any,index:number)=>({key:r.lineId||'package-'+index,sourceIndex:index,templateId:sid(r.templateId),total:r.total,promotion:r.promotion||'',...(r.totalSessions!==undefined?{totalSessions:r.totalSessions}:{}),...(r.durationMonths!==undefined?{durationMonths:r.durationMonths}:{}),...(r.startsOn?{startsOn:r.startsOn}:{}),...(r.expiresOn?{expiresOn:r.expiresOn}:{})}))};
   const unpricedPackages=plans.filter(p=>p.status!=='CANCELLED'&&!packageRows.some((r:any)=>sid(r.treatmentId)===sid(p._id)));
   const globalLock=unpricedPackages.length?'Gói cũ thiếu giá từng dòng; cần đối soát nguồn, không suy ra từ tổng hóa đơn.':invoice.kind==='GIFT'?'Quà đã phát hành; giữ nguồn quyền lợi.':replaced?'Chứng từ đã thay tư vấn: đối soát chuỗi chứng từ trước.':settled?'Hoa hồng đã thuộc lương chốt; không sửa nguồn tính lương.':allocationHistory?'Khoản thu có phân bổ dòng lịch sử; cần đối soát phân bổ trước.':'';
@@ -122,7 +124,10 @@ export async function prepareInvoiceContent(spaId:string,invoice:any,input:Invoi
       if(oldClient&&contentEqual(row,oldClient)){const {expiresOn:_,...snapshot}=old;output.push(kind==='packageItems'?snapshot:old);continue;}
       if(kind==='serviceItems'){
         const item=row as NonNullable<InvoiceContentInput['serviceItems']>[number];
-        const identity=!!old&&(sid(old.serviceId)!==item.serviceId||sid(old.performerId)!==(item.performerId||null));
+        const ids=orderedPerformerIds({performerId:item.performerId,performerIds:item.performerIds});
+        const previousIds=old?orderedPerformerIds(old):[];
+        const peopleChanged=!contentEqual(ids,previousIds);
+        const identity=!!old&&(sid(old.serviceId)!==item.serviceId||sid(old.performerId)!==(ids[0]||null)||peopleChanged);
         const serviceChanged=sid(old?.serviceId)!==item.serviceId;
         const rowLock=locks.services[index!],correction=!!old&&!!rowLock?.correctionOnly;
         const reason=old?(identity?rowLock?.identity:rowLock?.price):locks.addService;ensure(!reason,reason,409);
@@ -134,8 +139,8 @@ export async function prepareInvoiceContent(spaId:string,invoice:any,input:Invoi
           ensure(sid(linkedUse.staffId)===oldClient.performerId&&sid(linkedSession.performerId||linkedUse.staffId)===oldClient.performerId,'KTV gốc của buổi không khớp dòng hóa đơn; cần đối soát trước.',409);
         }
         const service=catalogs.services.find(s=>String(s._id)===item.serviceId);ensure(service&&(service.active||!!old&&sid(old.serviceId)===item.serviceId),'Dịch vụ không còn khả dụng trong spa.',409);
-        if(item.performerId&&sid(old?.performerId)!==item.performerId)validatePerson(item.performerId);
-        const performerId=item.performerId||null,performerChanged=sid(old?.performerId)!==performerId;
+        for(const id of ids)if(!previousIds.includes(id))validatePerson(id);
+        const performerId=ids[0]||null,performerChanged=sid(old?.performerId)!==performerId;
         const commission=correction?(performerId?(serviceChanged?service.commission||0:old.commission??service.commission??0):0):old&&!identity?old.commission||0:service.commission||0;
         if(correction&&identity){
           const roots=new Set<string>(references.ledgers.filter((l:any)=>(!!old.lineId&&sid(l.lineId)===sid(old.lineId))||(!l.lineId&&source.serviceItems.length===1)).map((l:any)=>String(l._id)));
@@ -149,7 +154,7 @@ export async function prepareInvoiceContent(spaId:string,invoice:any,input:Invoi
           ensure(contentEqual([...currentByStaff].filter(([,amount])=>amount).sort(),[...expectedByStaff].filter(([,amount])=>amount).sort()),'Hoa hồng gốc của dòng không khớp; cần đối soát trước khi đính chính.',409);
           const desiredByStaff=new Map<string,number>();
           if(performerId&&commission)desiredByStaff.set(performerId,commission);
-          serviceCorrections.push({lineNumber:index!+1,lineId:old.lineId||lineId(kind,row),before:{serviceId:oldClient.serviceId,performerId:oldClient.performerId,performerName:catalogs.staff.find(p=>sid(p._id)===oldClient.performerId)?.name,total:oldClient.total,commission:old.commission||0},after:{serviceId:item.serviceId,performerId,performerName:catalogs.staff.find(p=>sid(p._id)===performerId)?.name,total:item.total,commission},serviceName:service.name,
+          serviceCorrections.push({lineNumber:index!+1,lineId:old.lineId||lineId(kind,row),before:{serviceId:oldClient.serviceId,performerId:oldClient.performerId,performerName:previousIds.map((id,i)=>old.performerNames?.[i]||catalogs.staff.find(p=>sid(p._id)===id)?.name).filter(Boolean).join(', '),total:oldClient.total,commission:old.commission||0},after:{serviceId:item.serviceId,performerId,performerName:ids.map(id=>catalogs.staff.find(p=>sid(p._id)===id)?.name).filter(Boolean).join(', '),total:item.total,commission},serviceName:service.name,
             ...(rowLock?.technicianOnly?{treatmentUseId:linkedSession.treatmentUseId}: {})});
           if(rowLock?.technicianOnly&&performerChanged){
             useChanges.push({id:linkedUse._id,treatmentId:linkedUse.treatmentId,before:{staffId:oldClient.performerId,sessionNumber:linkedUse.sessionNumber,performedAt:linkedUse.performedAt},after:{staffId:performerId,sessionNumber:linkedUse.sessionNumber,performedAt:linkedUse.performedAt}});
@@ -165,13 +170,19 @@ export async function prepareInvoiceContent(spaId:string,invoice:any,input:Invoi
             serviceCommissionChanges.push({staffId,staffName:staff?.name||prior?.staffName||'Nhân viên',serviceId:item.serviceId,serviceName:service.name,amount:delta,delta,ids:linked.map((l:any)=>l._id),category:'SERVICE',...(draft?{commissionMonth:sourceMonth}:{})});
           }
         }
-        output.push({...old,lineId:correction?(old.lineId||lineId(kind,row)):old?.lineId&&!identity?old.lineId:lineId(kind,row),serviceId:item.serviceId,name:old&&!serviceChanged?old.name:service.name,total:item.total,commission,performerId:performerId||undefined});
+        output.push({...old,lineId:correction?(old.lineId||lineId(kind,row)):old?.lineId&&!identity?old.lineId:lineId(kind,row),serviceId:item.serviceId,name:old&&!serviceChanged?old.name:service.name,total:item.total,commission,performerId:performerId||undefined,
+          ...(item.performerIds || old?.performerIds ? {performerIds:ids,performerNames:ids.map((id,index)=>(!peopleChanged&&old?.performerNames?.[index])||catalogs.staff.find(p=>String(p._id)===id)?.name||old?.performerNames?.[previousIds.indexOf(id)]||'Nhân viên')}:{})});
         if(correction&&(serviceChanged||performerChanged)&&source.serviceItems.length===1&&invoice.performedAt)set('performedBy',performerId?new mongoose.Types.ObjectId(performerId):undefined);
       }else if(kind==='productItems'){
         ensure(!locks.products,locks.products,409);const item=row as NonNullable<InvoiceContentInput['productItems']>[number];
         const product=catalogs.products.find(p=>String(p._id)===item.productId);ensure(product&&(product.active||sid(old?.productId)===item.productId),'Sản phẩm không còn khả dụng trong spa.',409);
         ensure(Number.isSafeInteger(item.quantity*item.unitPrice)&&item.quantity*item.unitPrice<=MAX_MONEY,'Tổng dòng sản phẩm vượt giới hạn.');
-        output.push({...old,lineId:old?.lineId&&sid(old.productId)===item.productId?old.lineId:lineId(kind,row),productId:item.productId,name:sid(old?.productId)===item.productId?old.name:product.name,unit:product.unit,quantity:item.quantity,unitPrice:item.unitPrice,total:item.quantity*item.unitPrice});
+        const sellerId=item.productSellerId||old?.productSellerId||invoice.productSellerId;
+        ensure(sellerId||invoice.productCommissionVersion!==1&&!!old,'Chọn nhân viên bán cho dòng sản phẩm.');
+        const unchangedSeller=String(sellerId)===String(old?.productSellerId||invoice.productSellerId);
+        const seller=sellerId&&(!unchangedSeller||!old)?validatePerson(String(sellerId)):null;
+        output.push({...old,lineId:old?.lineId&&sid(old.productId)===item.productId?old.lineId:lineId(kind,row),productId:item.productId,name:sid(old?.productId)===item.productId?old.name:product.name,unit:product.unit,quantity:item.quantity,unitPrice:item.unitPrice,total:item.quantity*item.unitPrice,
+          ...(sellerId?{productSellerId:sellerId,productSellerName:seller?.name||old?.productSellerName||invoice.productSellerName}:{})});
       }else{
         const reason=old?locks.packages[index!]:locks.addPackage;ensure(!reason,reason,409);
         const item=row as NonNullable<InvoiceContentInput['packageItems']>[number],plan=old?references.plans.find(p=>sid(p._id)===sid(old.treatmentId)):undefined;
@@ -225,7 +236,7 @@ export async function prepareInvoiceContent(spaId:string,invoice:any,input:Invoi
     ...Object.fromEntries(['serviceItems','productItems','packageItems','treatmentSessions'].map(kind=>[kind,
       (record[kind]||source[kind as keyof typeof source]).map((r:any)=>{
         const plan=kind==='packageItems'?(changes.find(c=>sid(c.id)===sid(r.treatmentId))?.values||references.plans.find(p=>sid(p._id)===sid(r.treatmentId))):undefined;
-        return {...r,...(plan?{expiresOn:plan.expiresOn,totalSessions:r.totalSessions??plan.totalSessions,durationMonths:r.durationMonths??plan.durationMonths}:{}),performerName:catalogs.staff.find(p=>sid(p._id)===sid(r.performerId))?.name||r.performerName};
+        return {...r,...(plan?{expiresOn:plan.expiresOn,totalSessions:r.totalSessions??plan.totalSessions,durationMonths:r.durationMonths??plan.durationMonths}:{}),performerName:orderedPerformerIds(r).map((id,index)=>r.performerNames?.[index]||catalogs.staff.find(p=>sid(p._id)===id)?.name).filter(Boolean).join(', ')||r.performerName};
       })]))});
   // Use the edit form's canonical legacy rows in both columns. Apply the patch last
   // so an explicit empty array after removing rows never falls back to old content.

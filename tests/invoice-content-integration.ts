@@ -99,7 +99,12 @@ export async function invoiceContentIntegration(extraSpaIds:mongoose.Types.Objec
  const compensation=await InvoiceLineCommission.find({...scope,invoiceId:repeated._id,adjustmentId:{$exists:true}}).lean();
  assert.equal(compensation.length,2);assert.deepEqual(compensation.map(r=>r.amount).sort((a,b)=>a-b),[-10000,10000]);
  assert.ok(compensation.every(r=>r.originalLedgerIds!.map(String).includes(String(roots[1]._id))&&!r.originalLedgerIds!.map(String).includes(String(roots[0]._id))));
- assert.equal((await Payroll.findById(oldDraft._id))!.needsRecalculation,true);assert.equal((await Payroll.findById(newDraft._id))!.needsRecalculation,true);
+ const refreshedOld=(await Payroll.findById(oldDraft._id))!,refreshedNew=(await Payroll.findById(newDraft._id))!;
+ assert.equal(refreshedOld.needsRecalculation,false);assert.equal(refreshedNew.needsRecalculation,false);
+ assert.deepEqual(refreshedOld.createdAt,oldDraft.createdAt);assert.deepEqual(refreshedNew.createdAt,newDraft.createdAt);
+ assert.ok(refreshedOld.updatedAt>=oldDraft.updatedAt);assert.ok(refreshedNew.updatedAt>=newDraft.updatedAt);
+ assert.equal(refreshedNew.commissionTotal,10000);
+ assert.ok(compensation.filter(r=>String(r.staffId)===String(target._id)).every(r=>refreshedNew.invoiceLineCommissionIds.map(String).includes(String(r._id))));
  const repeatedAudit=(await Audit.findOne({...scope,targetId:repeated._id,action:'correctInvoice'}))!;
  assert.equal(String(repeatedAudit.actorId),String(owner._id));assert.ok(repeatedAudit.createdAt);assert.equal(repeatedAudit.details.reason,repeatedInput.reason);
  assert.equal(String(repeatedAudit.details.before.serviceItems[1].performerId),String(technician._id));assert.equal(String(repeatedAudit.details.after.serviceItems[1].performerId),String(target._id));

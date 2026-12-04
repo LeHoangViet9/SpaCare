@@ -1,7 +1,10 @@
+import { Spa } from '../src/lib/models';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import mongoose from 'mongoose';
 import { createHash, randomUUID } from 'node:crypto';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
+const { operate } = await import('../src/lib/operations');
 import { Payroll, Deposit, Allocation, SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product, StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission, ServiceGroup, User, Control, Customer, Invoice, CashEntry, CashCard, CashCardUse, Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service } from '../src/lib/models';
 import { spaDay } from '../src/lib/rules';
 const spaId='a'.repeat(24),ownerId='b'.repeat(24),customerId='c'.repeat(24),serviceId='d'.repeat(24);
@@ -31,6 +34,8 @@ for(const model of [Payroll,Deposit,Allocation,SaleCommission,SharedSaleCommissi
 let legacyPackageIndex=false;
 (Treatment.collection as any).indexes=async()=>legacyPackageIndex ? [{name:'spaId_1_invoiceId_1',key:{spaId:1,invoiceId:1},unique:true}] : [{name:'treatment_invoice_lookup',key:{spaId:1,invoiceId:1}}];
 state.User=[{_id:ownerId,spaId,name:'Owner',role:'OWNER',active:true,cashier:false}];
+(Spa as any).findOne=(filter:any)=>{assert.equal(String(filter._id),spaId);assert.deepEqual(filter.active,{$ne:false});return {select:()=>query({_id:spaId,active:true})};};
+state.Spa=[{_id:spaId,active:true}];
 state.Control=[{_id:'e'.repeat(24),spaId,revision:0}];
 state.Customer=[{_id:customerId,spaId,name:'Customer'}];
 state.Service=[{_id:serviceId,spaId,name:'Service',price:400000,active:true,commission:0}];
@@ -40,7 +45,7 @@ state.Day=[{_id:'f'.repeat(24),spaId,day:spaDay(),status:'OPEN'}];
 let queue=Promise.resolve(), transactionCalls=0;
 (mongoose.connection as any).transaction=(fn:any)=>{transactionCalls++;const result=queue.then(async()=>{const before=clone(state);try{return await fn({fixture:true});}catch(e){state=before;throw e;}});queue=result.catch(()=>{});return result;};
 const call=(action:string,data:any,key=randomUUID())=>operate(actor,action,data,key);
-function invoice(total=400000,kind='SERVICE',customer=customerId){const row={_id:String(new mongoose.Types.ObjectId()),spaId,customerId:customer,serviceId,kind,total,paid:0};state.Invoice.push(row);return row;}
+function invoice(total=400000,kind='SERVICE',customer=customerId){const row={_id:String(new mongoose.Types.ObjectId()),spaId,customerId:customer,serviceId,kind,total,paid:0,createdAt:new Date().toISOString()};state.Invoice.push(row);return row;}
 const payment=(method:string,amount:number,extra:any={})=>({method,amount,receivedConfirmation:true,...extra});
 const split=(bill:any,payments:any[],key=randomUUID())=>call('splitPayment',{invoiceId:bill._id,payments},key);
 const current=(bill:any)=>state.Invoice.find(row=>row._id===bill._id);

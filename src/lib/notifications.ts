@@ -2,6 +2,7 @@ import { sendPush } from './web-push';
 import { ActivityNotification, Appointment, Day, Notification, PushDevice, User } from './models';
 import { allowedPushEndpoint } from './push-validation';
 import { assertWritesAllowed } from './write-freeze';
+import { spaIsActive } from './tenant-state';
 
 export function pushConfig() {
   const publicKey = process.env.VAPID_PUBLIC_KEY;
@@ -33,6 +34,7 @@ export async function dispatchNotifications(scope?: { spaId: string; userId?: st
       row = await ActivityNotification.findOneAndUpdate(claim, update, { returnDocument: 'after' });
     }
     if (!row) break;
+    if (!await spaIsActive(row.spaId)) { await source.updateOne({ _id: row._id }, { pushState: 'SKIPPED' }); continue; }
     const recipient = await User.exists({ _id: row.userId, spaId: row.spaId, active: true,
       role: source === Notification || row.kind === 'APPOINTMENT_REMINDER' ? { $in: ['OWNER', 'STAFF'] } : 'OWNER' });
     if (!recipient) { await source.updateOne({ _id: row._id }, { pushState: 'SENT' }); continue; }
@@ -55,9 +57,13 @@ export async function dispatchNotifications(scope?: { spaId: string; userId?: st
     }
     const devices = await PushDevice.find({ spaId: row.spaId, userId: row.userId }).limit(20);
     let retry = false;
+    let suspended = false;
     for (const device of devices) {
       if (Date.now() >= deadline) { retry = true; break; }
       if (!allowedPushEndpoint(device.endpoint)) continue;
+      // Recheck per device, immediately before network I/O, including already queued events.
+      if (!await source.exists({ _id: row._id, spaId: row.spaId, pushState: 'PENDING' })
+        || !await spaIsActive(row.spaId)) { suspended = true; break; }
       try {
         await sendPush({ endpoint: device.endpoint, keys: device.keys }, JSON.stringify(notificationPayload(row)), config, ttl);
       } catch (error) {
@@ -78,6 +84,7 @@ export async function dispatchNotifications(scope?: { spaId: string; userId?: st
         }
       }
     }
-    if (!retry) await source.updateOne({ _id: row._id }, { pushState: 'SENT' });
+    if (suspended) await source.updateOne({ _id: row._id }, { pushState: 'SKIPPED' });
+    else if (!retry) await source.updateOne({ _id: row._id }, { pushState: 'SENT' });
   }
 }

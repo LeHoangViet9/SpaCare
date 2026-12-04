@@ -1,8 +1,10 @@
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
+import {mock} from 'node:test';
 import mongoose from 'mongoose';
 import {randomUUID} from 'node:crypto';
-import {operate} from '../src/lib/operations';
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
+const {operate}=await import('../src/lib/operations');
 import {allModels, Invoice, InvoiceAdjustment, User, Control, Customer, CashEntry, Payment, Deposit, Allocation, CashCard, CashCardUse, Treatment, Commission, InvoiceLineCommission, SaleCommission, SharedSaleCommission, Payroll, Service, Product, StockMovement, Day, Audit, Idempotency} from '../src/lib/models';
 import {spaDay} from '../src/lib/rules';
 import {cashFlowNet} from '../src/lib/cash-flow';
@@ -13,25 +15,38 @@ const clone=(v:any)=>JSON.parse(JSON.stringify(v));let state:Record<string,any[]
 function match(row:any,f:any):boolean{return Object.entries(f).every(([key,value]:any)=>{
   if(key==='$or')return value.some((p:any)=>match(row,p));if(key==='$and')return value.every((p:any)=>match(row,p));
   const actual=row[key];if(value&&typeof value==='object'&&!(value instanceof mongoose.Types.ObjectId)&&!(value instanceof Date))return Object.entries(value).every(([op,v]:any)=>{
-    if(op==='$exists')return (actual!==undefined)===v;if(op==='$in')return v.some((n:any)=>String(n)===String(actual));if(op==='$ne')return String(actual)!==String(v);
+    if(op==='$exists')return (actual!==undefined)===v;if(op==='$in')return v.some((n:any)=>(Array.isArray(actual)?actual:[actual]).some((a:any)=>String(n)===String(a)));if(op==='$ne')return String(actual)!==String(v);
     if(op==='$gte')return new Date(actual)>=new Date(v);if(op==='$lt')return new Date(actual)<new Date(v);throw Error('Unhandled filter '+op);
   });return String(actual)===String(value);
 });}
 function doc(name:string,row:any):any{
-  if(!row)return null;const result={...clone(row)};
+  if(!row)return null;
+  if(name==='Payroll'){
+    // Exercise real strict/immutable setters on an existing document, even in
+    // model doubles. A spread/toObject assignment must fail validation here.
+    const payroll=Payroll.hydrate(clone(row));
+    (payroll as any).save=async function(options:any){
+      assert.ok(options.session);
+      for(const field of ['_id','spaId','createdAt'])assert.equal(this.isModified(field),false,`Payroll must preserve ${field}`);
+      await this.validate();this.updatedAt=new Date(++tick);
+      state[name][state[name].findIndex(r=>String(r._id)===String(this._id))]=clone(this.toObject());
+    };
+    return payroll;
+  }
+  const result={...clone(row)};
   for(const field of ['createdAt','updatedAt','earnedAt','performedAt'])if(result[field])result[field]=new Date(result[field]);
   return Object.assign(result,{toObject(this:any){const {save,toObject,...value}=this;return clone(value);},async save(this:any,options:any){assert.ok(options.session);this.updatedAt=new Date(++tick);state[name][state[name].findIndex(r=>String(r._id)===String(this._id))]=this.toObject();}});
 }
 function query(value:any):any{return {select(){return this;},sort(){return this;},session(){return this;},lean:async()=>clone(value),then:(resolve:any,reject:any)=>Promise.resolve(value).then(resolve,reject)};}
 for(const model of allModels){
- const name=model.modelName;state[name]=[];
+ const name=model.modelName;state[name]=name==='Spa'?[{_id:spaId,active:true}]:[];
  (model as any).find=(f:any)=>query(state[name].filter(r=>match(r,f)).map(r=>doc(name,r)));
  (model as any).findOne=(f:any)=>query(doc(name,state[name].find(r=>match(r,f))));
  (model as any).exists=(f:any)=>query(state[name].find(r=>match(r,f))||null);
  (model as any).findOneAndUpdate=(f:any,u:any)=>{const row=state[name].find(r=>match(r,f));if(row)for(const [key,value]of Object.entries(u.$inc||{}))row[key]=(row[key]||0)+Number(value);return query(doc(name,row));};
  (model as any).updateMany=async(f:any,u:any,options:any)=>{assert.ok(options.session);for(const row of state[name].filter(r=>match(r,f)))Object.assign(row,u.$set);};
  (model as any).updateOne=async(f:any,u:any,options:any)=>{assert.ok(options.session);if(name==='Invoice'&&u.$set?.createdAt)assert.ok(options.overwriteImmutable);const row=state[name].find(r=>match(r,f));assert.ok(row);Object.assign(row,clone(u.$set));};
- (model as any).create=async(rows:any[],options:any)=>{assert.ok(options.session);if(fail===name)throw Error('INJECTED_'+name);const result=[];for(const values of rows){const v=new model({...values,createdAt:new Date(++tick),updatedAt:new Date(tick)});await v.validate();const row=clone(v.toObject());state[name].push(row);result.push(doc(name,row));}return result;};
+ (model as any).create=async(rows:any[],options:any)=>{assert.ok(options.session);if(fail===name||fail===name+':'+String(rows[0]?.staffId))throw Error('INJECTED_'+name);const result=[];for(const values of rows){const v=new model({...values,createdAt:new Date(++tick),updatedAt:new Date(tick)});await v.validate();const row=clone(v.toObject());state[name].push(row);result.push(doc(name,row));}return result;};
 }
 (mongoose as any).connect=()=>assert.fail('No database allowed in model doubles');(mongoose.connection as any).readyState=1;
 process.env.MONGODB_URI='mongodb://127.0.0.1:1/spacare_test';
@@ -190,14 +205,15 @@ assert.equal(current({_id:refundedSale.id}).paid,900);
 await call('payment',{invoiceId:refundedSale.id,amount:100,method:'CASH',receivedConfirmation:true});
 assert.equal(total(refundedSale.id),20,'historical refund must not be subtracted twice');
 assert.equal(current({_id:refundedSale.id}).financialRevision,1,'normalizing refunded money must use net paid semantics');
-// Package sale/refund deltas must also reach the next open payroll period.
+// New unrelated package sales/refunds keep the invoice business month even when
+// the seller has a settled PAID payroll snapshot for a different invoice.
 const latePackage=await call('sellPackage',{customerId:customer,templateId:template._id,sellerId:tech});
 await call('payment',{invoiceId:latePackage.invoiceId,amount:600,method:'CASH',receivedConfirmation:true});
 await call('refundPackage',{invoiceId:latePackage.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic post-settlement refund'});
 const lateRows=state.SaleCommission.filter(r=>r.invoiceId===latePackage.invoiceId&&r.category==='PACKAGE_SALE');
 assert.equal(lateRows.reduce((sum,row)=>sum+row.amount,0),25);
 assert.ok(lateRows.some(row=>row.amount===-5));
-assert.ok(lateRows.every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)>payroll.month));
+assert.ok(lateRows.every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)===payroll.month));
 assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
 
 const openSeller=add(User,{name:'Synthetic open-period seller',role:'STAFF',active:true});
@@ -206,5 +222,105 @@ await call('payment',{invoiceId:sharedLate.invoiceId,amount:600,method:'CASH',re
 await call('refundPackage',{invoiceId:sharedLate.invoiceId,amount:100,exceptionApproved:true,method:'CASH',receivedConfirmation:true,reason:'Synthetic shared post-settlement refund'});
 const sharedLateRows=state.SharedSaleCommission.filter(r=>r.invoiceId===sharedLate.invoiceId);
 assert.equal(sharedLateRows.reduce((sum,row)=>sum+row.amount,0),25);
-assert.ok(sharedLateRows.filter(row=>row.staffId===tech).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)>payroll.month));
+assert.ok(sharedLateRows.filter(row=>row.staffId===tech).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)===payroll.month));
 assert.ok(sharedLateRows.filter(row=>row.staffId===openSeller._id).every(row=>spaDay(new Date(row.earnedAt)).slice(0,7)===payroll.month));
+
+// Customer phones are optional identities, normalized only when supplied.
+const phoneLessA = await call('customer', {name:'No phone A',phone:'   '});
+const phoneLessB = await call('customer', {name:'No phone B'});
+assert.equal(state.Customer.find(r=>r._id===phoneLessA.id).phone,undefined);
+assert.equal(state.Customer.find(r=>r._id===phoneLessB.id).phone,undefined);
+await call('updateCustomer',{id:phoneLessA.id,name:'No phone edited',phone:'',notes:''});
+const withPhone = await call('customer',{name:'Has phone',phone:'+84 900 000 099'});
+assert.equal(state.Customer.find(r=>r._id===withPhone.id).phone,'0900000099');
+await assert.rejects(call('customer',{name:'Duplicate phone',phone:'0900 000 099'}),(e:any)=>e.status===409);
+await assert.rejects(call('updateCustomer',{id:phoneLessA.id,name:'Duplicate update',phone:'0900000099'}),(e:any)=>e.status===409);
+await assert.rejects(call('customer',{name:'Invalid phone',phone:'123'}));
+await call('updateCustomer',{id:withPhone.id,name:'Phone removed',phone:'  '});
+assert.equal(state.Customer.find(r=>r._id===withPhone.id).phone,undefined);
+await call('customer',{name:'Phone reused',phone:'0900000099'});
+const phoneLessSale = await call('serviceInvoice',{customerId:phoneLessA.id,items:[{serviceId:service,total:1000,performerId:openSeller._id}]});
+assert.equal(current({_id:phoneLessSale.id}).customerId,phoneLessA.id);
+// Existing draft payrolls refresh inside the sale/payment transaction; paid snapshots remain immutable.
+const draftResult = await call('savePayroll',{staffId:openSeller._id,month:spaDay().slice(0,7),baseSalary:1000000});
+const draftBefore = state.Payroll.find(r=>r._id===draftResult.id);
+const draftCommissionBefore = draftBefore.saleCommissionTotal;
+const draftTotalBefore = draftBefore.total;
+const draftCreatedAt=draftBefore.createdAt,draftId=draftBefore._id,draftSpaId=draftBefore.spaId;
+const draftUpdatedAt=draftBefore.updatedAt;
+const autoSale = await operate(actor,'productInvoice',{customerId:phoneLessB.id,productSellerId:openSeller._id,
+  items:[{productId:product._id,quantity:1,unitPrice:1000}]},randomUUID());
+const autoPayment={invoiceId:autoSale.id,amount:1000,method:'CASH',receivedConfirmation:true};
+const autoKey=randomUUID();
+await call('payment',autoPayment,autoKey); await call('payment',autoPayment,autoKey);
+const refreshed=state.Payroll.find(r=>r._id===draftResult.id);
+assert.equal(refreshed.saleCommissionTotal,draftCommissionBefore+50);
+assert.equal(refreshed.total,draftTotalBefore+50);
+assert.equal(refreshed.needsRecalculation,false);
+assert.equal(refreshed.createdAt,draftCreatedAt);assert.equal(refreshed._id,draftId);assert.equal(refreshed.spaId,draftSpaId);
+assert.ok(new Date(refreshed.updatedAt)>new Date(draftUpdatedAt));
+assert.ok(refreshed.saleCommissionIds.includes(ledger(autoSale.id)[0]._id));
+const autoReceipt=state.Payment.find(r=>r.invoiceId===autoSale.id).receiptId;
+await call('reverseCash',{id:autoReceipt,reason:'Synthetic incorrect receipt'});
+assert.equal(state.Payroll.find(r=>r._id===draftResult.id).saleCommissionTotal,draftCommissionBefore);
+assert.equal(state.Payroll.find(r=>r._id===draftResult.id).total,draftTotalBefore);
+assert.equal(state.Payroll.find(r=>r._id===draftResult.id).createdAt,draftCreatedAt);
+assert.deepEqual(state.Payroll.find(r=>r._id===payroll._id),payrollSnapshot);
+
+// Per-line sellers, cumulative allocation, seller correction, retry and draft refresh.
+const sellerA=add(User,{name:'Seller A',role:'STAFF',active:true}),sellerB=add(User,{name:'Seller B',role:'STAFF',active:true});
+const draftA=await call('savePayroll',{staffId:sellerA._id,month:spaDay().slice(0,7),baseSalary:1000000});
+const draftB=await call('savePayroll',{staffId:sellerB._id,month:spaDay().slice(0,7),baseSalary:1000000});
+const perLineData={customerId:customer,items:[{productId:product._id,quantity:1,unitPrice:1000,productSellerId:sellerA._id},
+  {productId:secondProduct._id,quantity:1,unitPrice:2000,productSellerId:sellerB._id}]};
+const perLineKey=randomUUID(),perLine=await operate(actor,'productInvoice',perLineData,perLineKey);
+await operate(actor,'productInvoice',perLineData,perLineKey);
+const perLineBill=()=>current({_id:perLine.id});
+assert.deepEqual(perLineBill().productItems.map((p:any)=>p.productSellerName),['Seller A','Seller B']);
+const perStaff=(staffId:string)=>ledger(perLine.id).filter(r=>r.staffId===staffId).reduce((n,r)=>n+r.amount,0);
+const firstPayment={invoiceId:perLine.id,amount:599,method:'CASH',receivedConfirmation:true};
+const multiRollback=clone(state);fail='SaleCommission:'+sellerB._id;
+await assert.rejects(call('payment',firstPayment),/INJECTED_SaleCommission/);fail='';assert.deepEqual(state,multiRollback);
+const firstPaymentKey=randomUUID();await call('payment',firstPayment,firstPaymentKey);await call('payment',firstPayment,firstPaymentKey);
+assert.equal(total(perLine.id),29);
+await call('payment',{...firstPayment,amount:2401});
+assert.equal(total(perLine.id),150);assert.equal(perStaff(sellerA._id),50);assert.equal(perStaff(sellerB._id),100);
+assert.equal(state.Payroll.find(r=>r._id===draftA.id).total,1000050);
+assert.equal(state.Payroll.find(r=>r._id===draftB.id).total,1000100);
+assert.ok(ledger(perLine.id).every(r=>r.productItems.every((p:any)=>p.productId===(r.staffId===sellerA._id?product._id:secondProduct._id))));
+const {invoiceContentContext}=await import('../src/lib/invoice-content');
+const edit=await invoiceContentContext(spaId,doc('Invoice',perLineBill()),{fixture:true} as any);
+const sellerChange={...payload(perLineBill(),'CORRECT',3000),content:{productItems:edit.client.productItems.map((row:any)=>({...row,productSellerId:sellerB._id}))}};
+const sellerPreview=await call('previewInvoiceAdjustment',sellerChange);
+const sellerApply={...sellerChange,confirmed:true,expectedPreview:sellerPreview.previewToken};
+const correctionKey=randomUUID();await call('applyInvoiceAdjustment',sellerApply,correctionKey);await call('applyInvoiceAdjustment',sellerApply,correctionKey);
+assert.equal(perStaff(sellerA._id),0);assert.equal(perStaff(sellerB._id),150);assert.equal(total(perLine.id),150);
+assert.ok(perLineBill().productItems.every((p:any)=>p.productSellerName==='Seller B'));
+assert.equal(state.Payroll.find(r=>r._id===draftA.id).total,1000000);
+assert.equal(state.Payroll.find(r=>r._id===draftB.id).total,1000150);
+const locked=state.Payroll.find(r=>r._id===draftB.id);locked.status='APPROVED';const lockedSnapshot=clone(locked);
+const reversal=state.Payment.find(r=>r.invoiceId===perLine.id&&r.amount===2401);
+await call('reverseCash',{id:reversal.receiptId,reason:'Synthetic incorrect receipt'});
+assert.equal(total(perLine.id),29);assert.deepEqual(state.Payroll.find(r=>r._id===locked._id),lockedSnapshot);
+assert.ok(ledger(perLine.id).filter(r=>r.amount<0&&r.staffId===sellerB._id).some(r=>spaDay(new Date(r.earnedAt)).slice(0,7)>locked.month));
+const voidRequest=await commit(payload(perLineBill(),'VOID',0));
+await call('applyInvoiceAdjustment',voidRequest.data,voidRequest.key);
+assert.equal(total(perLine.id),0);assert.deepEqual(state.Payroll.find(r=>r._id===locked._id),lockedSnapshot);
+
+// Two performers are stored in selection order; only the first earns the fixed commission.
+const duoService=add(Service,{name:'Duo service',commission:1234,price:10000,active:true});
+const duo=await call('serviceInvoice',{customerId:customer,items:[{serviceId:duoService._id,total:10000,performerId:sellerA._id,performerIds:[sellerA._id,sellerB._id]}]});
+const duoBill=current({_id:duo.id});
+assert.deepEqual(duoBill.serviceItems[0].performerIds,[sellerA._id,sellerB._id]);
+assert.deepEqual(duoBill.serviceItems[0].performerNames,['Seller A','Seller B']);
+const duoLedger=state.InvoiceLineCommission.filter(r=>r.invoiceId===duo.id);
+assert.equal(duoLedger.length,1);assert.equal(duoLedger[0].staffId,sellerA._id);assert.equal(duoLedger[0].amount,1234);
+const duoContext=await invoiceContentContext(spaId,doc('Invoice',duoBill),{fixture:true} as any);
+const duoEdit={...payload(duoBill,'CORRECT',10000),content:{serviceItems:duoContext.client.serviceItems.map((row:any)=>({...row,performerIds:[sellerA._id]}))}};
+const duoPreview=await call('previewInvoiceAdjustment',duoEdit);
+await call('applyInvoiceAdjustment',{...duoEdit,confirmed:true,expectedPreview:duoPreview.previewToken});
+assert.deepEqual(current({_id:duo.id}).serviceItems[0].performerNames,['Seller A']);
+assert.equal(state.InvoiceLineCommission.filter(r=>r.invoiceId===duo.id).reduce((n,r)=>n+r.amount,0),1234);
+await assert.rejects(call('serviceInvoice',{customerId:customer,items:[{serviceId:duoService._id,performerIds:[sellerA._id,sellerA._id]}]}));
+const foreignPerformer=add(User,{spaId:id(),name:'Foreign',role:'STAFF',active:true});
+await assert.rejects(call('serviceInvoice',{customerId:customer,items:[{serviceId:duoService._id,performerIds:[sellerA._id,foreignPerformer._id]}]}),(e:any)=>e.status===404);

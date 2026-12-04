@@ -1,5 +1,25 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Origin Preview — 01/12/2026
+
+PROPOSED kỹ thuật: `request-origin.ts` tách allowlist thuần khỏi `auth.ts`; nguồn tin cậy là cấu hình server `APP_ORIGIN` và riêng Vercel Preview thêm `VERCEL_URL`/`VERCEL_BRANCH_URL` chính xác. Không suy từ request URL/header hoặc chấp nhận wildcard. Cấu hình sai bị bỏ qua, nguồn thiếu/null bị chặn. Không đổi schema, session, cookie hay xác thực mật khẩu. Kiểm thử thuần và handler login thật bao phủ domain deployment, nguồn ngoài/giả Host/Referer và Production.
+
+## Giao diện quản trị nâng cấp — 01/12/2026
+
+Sidebar SpaCare, tổng quan số liệu thật, danh sách spa tìm/lọc/phân trang/ngày tạo/public và liên kết chi tiết. Chi tiết có Tổng quan/Dữ liệu/Hoạt động, tái sử dụng các thao tác quản trị hiện có. CSS giới hạn trong platform-console, responsive desktop/mobile; không thay UI tenant hoặc route đăng nhập.
+
+Nhập Excel nằm trong Dữ liệu của spa đã chọn, luôn hiển thị tên đích. Ba bước file/sheet/ghép cột → xem trước có phân trang và chọn xử lý trùng → xác nhận chính xác tên spa/số lượng. Đổi cấu hình hủy preview; khóa gửi lặp, bỏ response inspect cũ. Không có nút rollback hoặc cập nhật giả; thông báo rõ chưa hỗ trợ nhân viên/tài khoản/tài chính/tồn kho. Mẫu trống không chứa dữ liệu demo. [Chi tiết thiết kế an toàn](PLATFORM_DATA_IMPORT.md).
+
+## Người tham gia từng dòng hóa đơn — 30/11/2026
+
+CONFIRMED: người bán chọn riêng bên trong từng dòng sản phẩm, lưu và hiện tên cạnh đúng sản phẩm ở chi tiết/in. Dịch vụ hiển thị đủ KTV theo thứ tự chọn; người đầu là chính và hưởng hoa hồng cố định. Form sửa giữ người bán/danh sách KTV đã lưu; có lựa chọn KTV cùng thực hiện riêng, không thay giá hoặc chia đôi tiền vì thêm người. PROPOSED kỹ thuật: snapshot tên trong dòng, mảng performerIds/performerNames cùng performerId tương thích; preview trước/sau và audit giữ thay đổi. Hóa đơn lịch sử chỉ có một KTV tiếp tục hiển thị đúng dữ liệu đã lưu, không tự suy người thứ hai.
+
+## Quản trị nền tảng — 30/11/2026
+
+CONFIRMED theo yêu cầu review: form Sửa OWNER chỉ sửa thông tin, không có checkbox active; thẻ OWNER có nút Vô hiệu hóa/Kích hoạt riêng kèm xác nhận và expectedUpdatedAt. Form cũ báo 409, giữ nội dung để người dùng đối chiếu và yêu cầu tải lại. PROPOSED kỹ thuật: ảnh managed ở catalog, danh sách quản trị và picker đều render URL v2, không sửa dữ liệu ảnh khi đọc; DTO và upload đồng bộ cùng helper URL. Cổng UI fixture có thể tách bằng SPACARE_UI_PORT, chỉ loopback, không dùng server checkout khác.
+
+PROPOSED kỹ thuật theo BR-PLATFORM-SPA-001: khu vực `/platform` độc lập Workspace tenant, danh sách có tìm kiếm/trạng thái/phân trang, thẻ spa và OWNER, form tạo/sửa inline. Mặc định tắt công khai; xác nhận trước suspend, đổi OWNER hoặc thu hồi session. Giao diện không hiển thị mật khẩu đã lưu; mật khẩu ban đầu chỉ có ở form tạo. Giữ Idempotency-Key khi thử lại cùng lệnh; không lưu thông tin đăng nhập trong localStorage/URL. CSS riêng platform-admin, xuống hàng mobile và nút tối thiểu 44px. Auth, validation và target scope kiểm lại ở API/service; fixture UI chỉ giả lập dữ liệu, không chứng minh transaction hoặc quyền DB.
+
 ## Người bán sản phẩm tại Thu ngân — 29/11/2026
 
 PROPOSED kỹ thuật theo BR-PRODUCT-SELLER-001 CONFIRMED: giỏ có sản phẩm hiện select bắt buộc Nhân viên bán sản phẩm, chỉ liệt kê nhân sự active trong danh sách backend cùng spa. STAFF mặc định mình; OWNER/cashier thấy các lựa chọn khác, STAFF thường chỉ thấy mình nhưng không có thêm quyền lưu giao dịch. Không có sản phẩm thì ẩn và không gửi field. Đổi khách/reset giỏ đưa lựa chọn về mặc định. productSellerId gửi ở action chứa sản phẩm cho giỏ riêng/dịch vụ/lượt gói/hỗn hợp gói mới. Backend xác thực và lưu snapshot riêng với người thao tác; ledger/lương/báo cáo dùng snapshot hiện có, không đổi công thức hoặc lịch sử.

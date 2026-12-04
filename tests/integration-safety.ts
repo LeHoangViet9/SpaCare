@@ -4,7 +4,7 @@ import type { Model } from 'mongoose';
 
 const EXPECTED = {
   host: '127.0.0.1',
-  port: 27018,
+  port: 27019,
   database: 'spacare_test',
   replicaSet: 'rs0',
 } as const;
@@ -13,12 +13,16 @@ const REQUIRED_ENV = {
   NODE_ENV: 'test',
   SPACARE_ENV: 'integration',
   SPACARE_TARGET_DATABASE: EXPECTED.database,
-  SPACARE_INTEGRATION_ISOLATED: 'local-rs0',
+  SPACARE_MONGODB_REPLICA_SET: EXPECTED.replicaSet,
+  SPACARE_INTEGRATION_ISOLATED: 'platform-spa-admin-local-rs0',
 } as const;
 
 // Shared by the local runner and guard tests; never load a database URI from an env file.
 export const INTEGRATION_ENV = {
   ...REQUIRED_ENV,
+  SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({
+    integration: { database: EXPECTED.database, hosts: [`${EXPECTED.host}:${EXPECTED.port}`] },
+  }),
   MONGODB_URI: `mongodb://${EXPECTED.host}:${EXPECTED.port}/${EXPECTED.database}?replicaSet=${EXPECTED.replicaSet}&directConnection=true`,
 } as const;
 
@@ -63,7 +67,7 @@ export function assertIntegrationEnvironment(env: NodeJS.ProcessEnv): Integratio
   catch { blocked('URI_INVALID', 'MONGODB_URI is invalid.'); }
   if (uri.username || uri.password) blocked('CREDENTIALS_REJECTED', 'Credentials are not allowed in the integration URI.');
   if (uri.hostname !== EXPECTED.host) blocked('HOST_REJECTED', 'Only the audited IPv4 loopback host is allowed.');
-  if (uri.port !== String(EXPECTED.port)) blocked('PORT_REJECTED', 'Only port 27018 is allowed.');
+  if (uri.port !== String(EXPECTED.port)) blocked('PORT_REJECTED', 'Only port 27019 is allowed.');
   if (decodeURIComponent(uri.pathname) !== `/${EXPECTED.database}`) blocked('DATABASE_REJECTED', 'Only spacare_test is allowed.');
   if (uri.searchParams.getAll('replicaSet').length !== 1 || uri.searchParams.get('replicaSet') !== EXPECTED.replicaSet)
     blocked('REPLICA_SET_REJECTED', 'replicaSet must be rs0.');

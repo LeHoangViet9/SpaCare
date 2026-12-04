@@ -10,5 +10,5 @@ test('mistaken receipts require explicit VOID intent, unique payment IDs and a c
  for(const extra of [{mistakenPaymentIds:[]},{mistakenPaymentIds:[paymentId,paymentId]},{mistakenPaymentIds:['bad']},{mistakenReceiptsConfirmed:true},{mode:'CORRECT',mistakenPaymentIds:[paymentId]},{mode:'CORRECT',mistakenReceiptsConfirmed:false}])assert.equal(invoiceAdjustmentInput.safeParse({...data,...extra}).success,false);
 });
 test('void and late cleanup reverse only explicitly mistaken receipts once, preserve originals, money and snapshots, and roll back atomically',()=>{
- execFileSync(process.execPath,['--import','tsx',fileURLToPath(new URL('./invoice-void-receipts-fixture.ts',import.meta.url))],{stdio:'pipe',timeout:30000});
+ execFileSync(process.execPath,['--import','tsx','--experimental-test-module-mocks',fileURLToPath(new URL('./invoice-void-receipts-fixture.ts',import.meta.url))],{env:{...process.env,MONGODB_URI:'',SPACARE_ENV:'',VERCEL:'',VERCEL_ENV:''},stdio:'pipe',timeout:30000});
 });

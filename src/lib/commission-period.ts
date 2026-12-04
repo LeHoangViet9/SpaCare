@@ -1,16 +1,50 @@
 import type {ClientSession} from 'mongoose';
-import {Payroll} from './models';
-import {ensure,spaDay} from './rules';
+import {type CommissionRows, settledCommissionLedgerIdSet, settledStaffPayrollMonths} from './commission-settlement';
 import {monthBounds} from './payroll-rules';
+import {ensure, spaDay} from './rules';
 
-// New sales ledger entries must remain payable/adjustable after this month's
-// payroll is settled. Never mutate or strand a delta in APPROVED/PAID snapshots.
-export async function openCommissionEarnedAt(spaId:string,staffId:unknown,session:ClientSession,now=new Date()):Promise<Date> {
-  let month=spaDay(now).slice(0,7);
-  for(let i=0;i<120;i++) {
-    if(!await Payroll.exists({spaId,staffId,month,status:{$in:['APPROVED','PAID']}}).session(session))
-      return month===spaDay(now).slice(0,7)?now:monthBounds(month).start;
+// Unsettled commissions follow the invoice business date rather than skipping
+// months solely because an APPROVED/PAID payroll record exists for that month.
+export async function openCommissionEarnedAt(_spaId:string,_staffId:unknown,_session:ClientSession,now=new Date()):Promise<Date> {
+  return now;
+}
+
+export async function nextOpenPayrollMonth(
+  spaId:string,
+  staffId:unknown,
+  preferredMonth:string,
+  session:ClientSession,
+):Promise<string> {
+  const settledMonths=await settledStaffPayrollMonths({spaId},staffId,session);
+  let month=preferredMonth;
+  for(let i=0;i<120&&settledMonths.has(month);i++){
     month=spaDay(monthBounds(month).end).slice(0,7);
   }
-  ensure(false,'Không tìm thấy kỳ lương mở cho hoa hồng bán hàng.',409);
+  ensure(!settledMonths.has(month),'Không tìm thấy kỳ lương mở cho điều chỉnh.',409);
+  return month;
+}
+
+/**
+ * Keeps new commissions on the invoice business date, while routing adjustments
+ * for ledgers already settled in an APPROVED/PAID snapshot to the next open period.
+ */
+export async function openAdjustedCommissionEarnedAt(
+  spaId:string,
+  staffId:unknown,
+  rows:Partial<CommissionRows>,
+  session:ClientSession,
+  businessDate=new Date(),
+):Promise<Date> {
+  const hasRows=Object.values(rows).some(list=>list&&list.length>0);
+  if(!hasRows)return businessDate;
+  const settledIds=await settledCommissionLedgerIdSet({spaId},{
+    commission:rows.commission||[],
+    invoiceLineCommission:rows.invoiceLineCommission||[],
+    saleCommission:rows.saleCommission||[],
+    sharedSaleCommission:rows.sharedSaleCommission||[],
+  },session);
+  if(!settledIds.size)return businessDate;
+  const preferredMonth=spaDay(businessDate).slice(0,7);
+  const openMonth=await nextOpenPayrollMonth(spaId,staffId,preferredMonth,session);
+  return openMonth===preferredMonth?businessDate:monthBounds(openMonth).start;
 }

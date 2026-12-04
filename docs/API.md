@@ -1,5 +1,53 @@
 # API nội bộ
 
+## Hóa đơn nhập trễ và lương tự cập nhật — 01/12/2026 (cập nhật 02/12/2026)
+
+Không đổi payload/quyền/session. invoice/serviceInvoice/productInvoice/sellPackage/checkout tiếp tục nhận issuedOn; doanh thu và hoa hồng hóa đơn dùng ngày này theo contract Invoice.createdAt, không dùng recordedAt hoặc ngày thu. Khoản hoa hồng mới và các ledger chưa thuộc snapshot chốt lương luôn ghi `earnedAt` theo tháng của ngày hóa đơn, không tự nhảy sang tháng sau chỉ vì tồn tại Payroll `APPROVED`/`PAID` trong tháng. correctInvoiceDate, updateInvoice và applyInvoiceAdjustment chuyển kỳ ledger chưa chốt và tính lại DRAFT trong transaction, retry không thêm ledger; audit ghi trước/sau kỳ. Preview điều chỉnh đưa commissionPeriods vào dependency token. Không tự đổi ngày Payment/CashEntry/StockMovement/performedAt. Cờ adjustPaymentDates riêng của luồng sửa ngày thu đã có không được tự bật để chuyển kỳ hoa hồng.
+
+GET payroll trả NOT_CREATED, DRAFT và các bản ghi Payroll cũ không có bằng chứng ledger snapshot với số liệu tính động theo ledger mới nhất từ `earnedAt` (chưa cài baseSalary ở NOT_CREATED thì tổng vẫn null), salarySummary dùng cùng projection trên toàn bộ nhân viên được phép trước phân trang. Không ghi hoặc xóa dữ liệu cũ khi GET. UI tự tải lại khi focus/trở lại tab và mỗi 30 giây khi hiển thị. approvePayroll tự làm mới nguồn DRAFT trong transaction, vẫn kiểm expectedTotal hiện tại, ngày nghỉ và quyền sở hữu ledger; không cần savePayroll chỉ để làm mới hoa hồng. Giữ thưởng/khấu trừ/tạm ứng và createdAt. Snapshot đã chốt thực sự (`APPROVED`/`PAID` có gắn ledger `payrollId`, hoặc có ID trong `*CommissionIds`, hoặc duyệt/chi hợp lệ cho kỳ 0 hoa hồng) chỉ đọc snapshot; đổi tháng/hủy/sửa nội dung/thay tư vấn chạm vào ledger đã chốt trả 409 cần đối soát, không khóa toàn bộ nhân viên/tháng chỉ vì trạng thái `Payroll`. Bút toán bù của riêng ledger đã thực sự chốt đi sau các kỳ có snapshot chốt thực tế. [Chi tiết và giới hạn](INVOICE_BUSINESS_DATE.md).
+
+## Origin trên Vercel Preview — 01/12/2026
+
+PROPOSED kỹ thuật: mọi endpoint dùng `checkOrigin`, gồm `POST /api/auth/login` và đăng nhập nền tảng, tiếp tục yêu cầu Origin tường minh trước xác thực/DB. Ngoài origin của `APP_ORIGIN`, chỉ khi `VERCEL=1` và `VERCEL_ENV=preview` mới chấp nhận chính xác HTTPS origin từ `VERCEL_URL` và `VERCEL_BRANCH_URL`. Đây là hostname do deployment cấu hình, không có scheme/port/path/credentials/wildcard. Production/local chỉ dùng `APP_ORIGIN` như trước. Không lấy allowlist từ Host, X-Forwarded-Host, Referer hoặc request URL. Origin thiếu/null/khác danh sách trả 403; cấu hình không hợp lệ không tạo origin được phép. Xem [hướng dẫn Preview](PREVIEW_ORIGIN.md).
+
+## Quản trị/nhập Excel — 01/12/2026
+
+Tất cả route sau xác thực session PLATFORM_ADMIN và admin hoạt động; no-store. GET `/api/platform/overview` trả thống kê spa thật/hoạt động gần đây; GET `/api/platform/spas/[spaId]` trả metadata, counts tenant, OWNER đã lọc và lịch sử audit/lô nhập, không dữ liệu tài chính hay credentials. Danh sách spa hiện có bổ sung createdAt và page đã giới hạn theo tổng thực.
+
+GET `/api/platform/spas/[spaId]/imports?kind=CUSTOMERS|SERVICES|PRODUCTS` tải mẫu trống. POST cùng URL multipart với file `.xlsx`, mode inspect hoặc preview; preview thêm options JSON `{kind,sheet,mapping,policy}` (mapping field → chữ cột). Origin/session/target kiểm trước đọc upload; inspect trả metadata sheet/cột, preview trả batch ID/token, expiry, counts và dòng đã kiểm. Chỉ lưu staging, không tạo dữ liệu tenant.
+
+POST `/api/platform/imports/[batchId]/commit` chỉ nhận `{previewToken,confirmedSpaName}` strict; target từ lô server thuộc actor, không nhận spaId. Lỗi/trùng ERROR chặn cả lô, thay đổi so preview/hết hạn/tạm ngưng trả 409, thiếu index 503, vượt dung lượng 413. Thành công trả counts/mã lô; retry cùng lô không nhân đôi. Không có endpoint cập nhật/rollback. [Định dạng, validation và giới hạn](PLATFORM_DATA_IMPORT.md).
+
+## Người bán và KTV theo dòng — 30/11/2026
+
+productInvoice.items / serviceInvoice.additionalProducts / invoice.additionalProducts nhận productSellerId cho từng dòng; root productSellerId chỉ là tương thích client một người cũ. Form Thu ngân mới gửi từng dòng. Thiếu cả hai bị từ chối; không tự lấy actor làm người bán. Sửa hóa đơn nhận content.productItems[].productSellerId qua preview/applyInvoiceAdjustment hiện có, không nhận tên/tỷ lệ client. Backend giữ kiểm active/role/cashier/same spa; snapshot tên từ DB và bút toán bù từng người; không sửa ledger/lương đã chốt.
+
+serviceInvoice.items / invoice.additionalServices nhận performerIds[] có thứ tự, ID duy nhất, đồng thời giữ performerId là người đầu. invoice dịch vụ lẻ cũng nhận performerIds[] và staffId chính; gửi hai trường mâu thuẫn bị từ chối. Sửa hóa đơn nhận content.serviceItems[].performerIds, performerId chính; giữ guard nguồn/lương hiện có. GET chi tiết trả đủ IDs/names và performerName ghép tên để UI/PDF tương thích. Hoa hồng chỉ ghi cho KTV đầu; quỹ sản phẩm một lần, phân bổ theo quy tắc BR-INVOICE-LINE-PEOPLE. DRAFT tự tính lại trong cùng transaction; APPROVED/PAID không đổi.
+
+## Khách không có điện thoại và tự tính lương nháp — 30/11/2026
+
+`customer` / `updateCustomer` nhận phone tùy chọn; thiếu, `""` và toàn khoảng trắng được lưu như không có phone (khi sửa thì xóa giá trị phone). Có số giữ chuẩn hóa/validation và trả 409 nếu trùng khách khác cùng spa. Không đổi API đăng nhập hoặc đăng ký/đặt lịch công khai. Mutation tạo/bán/thu tiền/đảo/điều chỉnh hoa hồng tự tính lại Payroll DRAFT trong cùng transaction và ghi audit; API GET payroll không ghi. Duyệt tiếp tục kiểm expectedTotal, quyền và nguồn ledger; APPROVED/PAID giữ nguyên. Tổng lương âm vẫn cần chủ spa đối soát theo guard hiện hành.
+
+Auto-refresh chỉ sửa field tính toán của DRAFT; giữ `_id`/spaId/createdAt và để Mongoose quản lý updatedAt. Payload/HTTP/quyền không thay đổi; không cho client hoặc snapshot nội bộ ghi đè field hệ thống khi tính lại.
+
+Thay tư vấn `replacePackageAdvisor` cũng tự tính DRAFT trong transaction: thành công có snapshot ledger/tổng tiền mới và needsRecalculation=false; không cần gọi savePayroll trước approvePayroll. Nếu tổng âm vẫn giữ dấu cần đối soát. Tổng tiền cũ bị từ chối dù cờ đã false; duyệt tiếp tục kiểm tập ledger và attendanceDigest. Không thay payload hoặc khóa APPROVED/PAID.
+
+## Quản trị nền tảng — 30/11/2026
+
+PROPOSED kỹ thuật theo BR-PLATFORM-SPA-001 CONFIRMED:
+
+- `/platform` kiểm tra session nền tảng và active PLATFORM_ADMIN ở server. `/platform/login` chỉ là form đăng nhập, không có đăng ký.
+- POST `/api/platform/login` strict `{email,password}`, throttle riêng, cookie HttpOnly/SameSite=Strict/secure trong Production, hạn 1 giờ. Không nhận role/spaId; không dùng cookie tenant. POST `/api/platform/logout` thu hồi phiên nền tảng hiện tại.
+- Chẩn đoán đăng nhập: khi một giai đoạn thất bại, log `platform.login.stage_failed` chỉ có `event`, `stage`, `code`. Stage thuộc danh sách cố định `check_origin`, `connect_db`, `verify_login_attempt_indexes`, `write_login_attempt`, `find_platform_admin`, `verify_password`, `create_platform_session` (gồm transaction và kiểm lại admin). Code được ánh xạ sang hằng cho phép; lỗi không nhận diện dùng `UNEXPECTED_ERROR`. Không log email, mật khẩu, hash, URI, cookie/token, message/stack/cause hoặc đối tượng lỗi. Thiếu index LoginAttempt trả 503 trước khi ghi bộ đếm; request không tự tạo index. Giữ nguyên `request.failed`, phản hồi và mã HTTP; không ghi log thành công hoặc thay validation/throttle/quyền. Validation đầu vào, write-freeze và ghi cookie nằm ngoài các giai đoạn này.
+- GET `/api/platform/spas?search=&status=all|active|suspended&page=1`: active PLATFORM_ADMIN, 20 spa/trang, owners chỉ name/email/phone/active/id/spaId/updatedAt. Không có passwordHash/credentialHash/token/salary. Phản hồi no-store/private.
+- POST cùng endpoint: Origin hợp lệ, session nền tảng, strict `{action,data}` và Idempotency-Key 16–100 ký tự chữ/số/gạch nối. createSpa `{name,slug,publicEnabled,owner:{name,email?,phone?,password}}`; owner cần ít nhất email/phone, password 12–128 ký tự. Server luôn gán OWNER/active/cashier=false/spaId mới, tạo Control trong cùng transaction.
+- updateSpa `{spaId,name,slug,publicEnabled}`; setSpaStatus `{spaId,active}`; updateOwner `{spaId,ownerId,name,email?,phone?,expectedUpdatedAt}` (strict, có active trả 400); setOwnerStatus `{spaId,ownerId,active,expectedUpdatedAt}`; revokeOwnerSessions `{spaId,ownerId}`. Hai lệnh sửa OWNER đều kiểm phiên bản, cũ trả 409 và không ghi gì. target spa được PLATFORM_ADMIN chọn tường minh; ownerId luôn truy vấn kèm spaId và role OWNER. Mọi lần sửa OWNER đều thu hồi phiên người này, suspend thu hồi mọi phiên của spa và chuyển event PENDING sang SKIPPED. Không có DELETE, đổi role hoặc chuyển tenant.
+- createSpa idempotency v2: fingerprint chỉ metadata không có password; retry so mật khẩu với credentialHash scrypt salted select:false. Đổi mật khẩu cùng key hoặc request legacy trả 409. Không log/trả credentialHash hoặc đưa vào audit.
+- Managed image URL mới `/api/product-images/v2/:id`; URL cũ dùng chung guard khi request tới server. V2/legacy chỉ cho nhân viên cùng spa active hoặc sản phẩm active gắn ảnh của spa public đã cấu hình. Cả hai trả no-store/private. URL cũ đã cache vẫn cần purge/invalidate trước khi tuyên bố thu hồi ảnh.
+- Mọi thao tác ghi revalidate PLATFORM_ADMIN từ DB, audit whitelist cùng transaction và chống retry ghi trùng. 401 thiếu/hết phiên, 403 sai quyền/inactive/suspend, 400 payload, 404 sai target/owner khác spa, 409 trùng/stale retry, 503 thiếu index bắt buộc. Không trả driver error/bí mật.
+
+Đăng nhập tenant nay khóa Control, kiểm Spa active và User hiện tại trước tạo Session; actor/maybeActor kiểm Spa active ở mỗi request. Public legacy `/`, `/services`, `/services/:id`, `/products`, `/booking` chỉ đọc PUBLIC_SPA_ID được cấu hình tường minh và spa active/publicEnabled=true; không còn fallback spa đầu tiên hoặc trộn danh mục. Public booking xác nhận spa của dịch vụ đang active/publicEnabled sau Control lock. Ảnh chỉ trả cho nhân viên cùng spa hoặc sản phẩm active của spa công khai đã cấu hình; Cache-Control no-store/private. Runbook nêu giới hạn cache ảnh cũ và URL theo slug.
+
 ## Bán hàng phát sinh khi kỳ lương đã chốt — 29/11/2026
 
 PROPOSED kỹ thuật: payment/allocate/refundPackage/reversal giữ payload/quyền hiện hành; earnedAt của delta hoa hồng bán gói một/nhiều người và sản phẩm mới đi vào kỳ lương đầu tiên còn mở của người hưởng. Không đổi CashEntry.day hoặc số tiền thực thu/hoàn, không sửa payroll APPROVED/PAID. API đọc/xuất hoa hồng tiếp tục lọc tháng earnedAt. Không tự di chuyển bút toán cũ.
@@ -473,7 +521,7 @@ GET /api/notifications: OWNER active, scope phiên; trả 30 items mới nhất 
 
 
 ## Nhân viên đăng nhập số điện thoại — 23/10/2026
-POST operations user {name,phone,password,cashier?}; updateUser {id,name,phone,cashier}. OWNER/active/cùng spa như trước, backend chuẩn hóa phone và trả 409 khi trùng. Không bắt email, không thay mật khẩu khi sửa thông tin, giữ email cũ. POST /api/auth/login nhận {identifier,password}, identifier là phone hoặc email; giữ tương thích payload {email,password} và {phone,password}. Kiểm tra active/mật khẩu, throttle theo định danh đã chuẩn hóa, không nhận spaId/role từ client. Workspace STAFF list và staff detail của OWNER thêm phone; tìm nhân viên theo phone. Migration indexes: npm run db:staff-phone; chỉ cập nhật indexes, không seed.
+POST operations user {name,phone,password,cashier?}; updateUser {id,name,phone,cashier}. OWNER/active/cùng spa như trước, backend chuẩn hóa phone và trả 409 khi trùng. Không bắt email, không thay mật khẩu khi sửa thông tin, giữ email cũ. POST /api/auth/login nhận {identifier,password}, identifier là phone hoặc email; giữ tương thích payload {email,password} và {phone,password}. Kiểm tra active/mật khẩu, throttle theo định danh đã chuẩn hóa, không nhận spaId/role từ client; thiếu index LoginAttempt trả 503 trước khi ghi bộ đếm, không tự tạo index trong request. Workspace STAFF list và staff detail của OWNER thêm phone; tìm nhân viên theo phone. Migration indexes: npm run db:staff-phone; chỉ cập nhật indexes, không seed.
 
 
 ## Bỏ ô tham chiếu ảnh chuyển khoản — 23/10/2026

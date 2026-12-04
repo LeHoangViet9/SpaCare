@@ -1,12 +1,14 @@
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { allModels, Invoice, Customer, Service, CashEntry, Payment, Day, SaleCommission } from '../src/lib/models';
 import { readReport } from '../src/lib/report-read';
 import { readWorkspace } from '../src/lib/workspace-read';
 import { workspaceQuery } from '../src/lib/workspace-query';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
+const { operate } = await import('../src/lib/operations');
 import { spaDay } from '../src/lib/rules';
 
 // In-memory model doubles only. Any attempt to open a database connection fails.
@@ -128,6 +130,7 @@ function add(model:any,values:any){const row={_id:objectId(),spaId,createdAt:new
 function setup(received:number,closed=false){
   for(const key of Object.keys(state))state[key]=[];
   state.User.push({_id:ownerId,spaId,name:actor.name,role:'OWNER',active:true});
+  state.Spa=[{_id:spaId,active:true}];
   state.Control.push({_id:objectId(),spaId,revision:0});
   const customer=add(Customer,{name:'Synthetic customer'}),service=add(Service,{name:'Synthetic service',price:30000,active:true});
   const book=add(Day,{day:oldDay,status:closed?'CLOSED':'OPEN',opening:0,expected:received,bankNet:0,counted:received,difference:0,revision:1});

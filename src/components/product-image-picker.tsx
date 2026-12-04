@@ -1,10 +1,12 @@
 'use client';
+import { productImageUrl } from '@/lib/product-image-url';
+
 import { useRef, useState } from 'react';
 
 export default function ProductImagePicker({ name, initialValue, disabled, onBusyChange }: {
   name: string; initialValue?: string; disabled: boolean; onBusyChange: (busy: boolean) => void;
 }) {
-  const [url, setUrl] = useState(initialValue || '');
+  const [url, setUrl] = useState(productImageUrl(initialValue));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const library = useRef<HTMLInputElement>(null);
@@ -27,7 +29,7 @@ export default function ProductImagePicker({ name, initialValue, disabled, onBus
   return <div className="product-image-picker">
     <strong>Ảnh sản phẩm</strong>
     <input type="hidden" name={name} value={url} />
-    {url ? <img src={url} alt="Ảnh sản phẩm đã chọn" className="product-image-preview" /> : <div className="product-image-empty">Chưa có ảnh sản phẩm</div>}
+    {url ? <img src={productImageUrl(url)} alt="Ảnh sản phẩm đã chọn" className="product-image-preview" /> : <div className="product-image-empty">Chưa có ảnh sản phẩm</div>}
     <div className="product-image-actions">
       <button type="button" disabled={disabled || busy} onClick={() => library.current?.click()}>Chọn ảnh</button>
       <button type="button" disabled={disabled || busy} onClick={() => camera.current?.click()}>Chụp ảnh</button>

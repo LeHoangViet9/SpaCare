@@ -3,6 +3,7 @@ import { connect } from '@/lib/db';
 import { checkOrigin, maybeActor } from '@/lib/auth';
 import { reservePublicBooking } from '@/lib/public-booking';
 import { failure } from '@/lib/http';
+import { DomainError } from '@/lib/rules';
 import { after } from 'next/server';
 import { dispatchNotifications } from '@/lib/notifications';
 import { Appointment } from '@/lib/models';
@@ -15,7 +16,13 @@ export async function POST(request: Request) {
   try {
     assertWritesAllowed();
     checkOrigin(request);
-    const body = await request.json();
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new DomainError('Dữ liệu JSON không hợp lệ.', 400);
+      throw error;
+    }
     await connect();
     const actor = await maybeActor();
     const result = await reservePublicBooking(body, actor, request.headers.get('Idempotency-Key') || '');

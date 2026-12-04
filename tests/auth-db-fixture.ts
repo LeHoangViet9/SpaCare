@@ -40,3 +40,25 @@ assert.equal((await POST(request({ email: 'test@example.invalid', password: 'inv
 const unavailable = await POST(request({ email: 'test@example.invalid', password: 'invalid' }));
 assert.equal(unavailable.status, 503);
 assert.equal((await unavailable.json()).code, 'DB_CONFIG_MISSING');
+
+// Invalid input proves the real login route passes Origin before touching DB.
+process.env.VERCEL = '1';
+process.env.VERCEL_ENV = 'preview';
+process.env.VERCEL_URL = 'spacare-1oy9m6nkh-hviet15.vercel.app';
+process.env.VERCEL_BRANCH_URL = 'spacare-git-feature-platform-spa-admin-hviet15.vercel.app';
+for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]) {
+  assert.equal((await POST(request({ email: 'invalid', password: '' }, 'https://' + host))).status, 400);
+}
+for (const origin of ['https://other-project.vercel.app', 'https://evil.test', 'null']) {
+  const forged = request({ email: 'invalid', password: '' }, origin);
+  forged.headers.set('host', process.env.VERCEL_URL);
+  forged.headers.set('x-forwarded-host', process.env.VERCEL_URL);
+  forged.headers.set('referer', 'https://' + process.env.VERCEL_URL + '/login');
+  assert.equal((await POST(forged)).status, 403);
+}
+const missingOrigin = request({ email: 'invalid', password: '' });
+missingOrigin.headers.delete('origin');
+assert.equal((await POST(missingOrigin)).status, 403);
+process.env.VERCEL_ENV = 'production';
+assert.equal((await POST(request({ email: 'invalid', password: '' }, 'https://' + process.env.VERCEL_URL))).status, 403);
+assert.equal((await POST(request({ email: 'invalid', password: '' }))).status, 400);

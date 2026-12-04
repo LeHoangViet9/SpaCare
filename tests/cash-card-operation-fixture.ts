@@ -1,8 +1,11 @@
+import { Spa } from '../src/lib/models';
 import {withFixtureProductSeller} from './product-seller-input';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
-import { operate } from '../src/lib/operations';
+mock.module('../src/lib/db.ts',{namedExports:{connect:async()=>{},DatabaseUnavailableError:class extends Error{}}});
+const { operate } = await import('../src/lib/operations');
 import { Payroll,DiscountProgram,SaleCommission, SharedSaleCommission, InvoiceLineCommission, Product, StockMovement, TreatmentUse, ActivityNotification, Appointment, Commission, ServiceGroup, User, Control, Customer, Invoice, CashEntry, CashCard, CashCardUse, Payment, Day, Audit, Idempotency, Treatment, PackageTemplate, Service } from '../src/lib/models';
 import { spaDay } from '../src/lib/rules';
 const spaId='a'.repeat(24),ownerId='b'.repeat(24),customerId='c'.repeat(24),serviceId='d'.repeat(24);
@@ -33,6 +36,8 @@ for(const model of [Payroll,DiscountProgram,SaleCommission,SharedSaleCommission,
 let legacyPackageIndex=false;
 (Treatment.collection as any).indexes=async()=>legacyPackageIndex ? [{name:'spaId_1_invoiceId_1',key:{spaId:1,invoiceId:1},unique:true}] : [{name:'treatment_invoice_lookup',key:{spaId:1,invoiceId:1}}];
 state.User=[{_id:ownerId,spaId,name:'Owner',role:'OWNER',active:true,cashier:false}];
+(Spa as any).findOne=(filter:any)=>{assert.equal(String(filter._id),spaId);assert.deepEqual(filter.active,{$ne:false});return {select:()=>query({_id:spaId,active:true})};};
+state.Spa=[{_id:spaId,active:true}];
 state.Control=[{_id:'e'.repeat(24),spaId,revision:0}];
 state.Customer=[{_id:customerId,spaId,name:'Customer'}];
 state.Service=[{_id:serviceId,spaId,name:'Service',price:400000,active:true,commission:0}];

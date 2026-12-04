@@ -1,5 +1,27 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Hóa đơn nhập trễ và lương dự kiến — 01/12/2026
+
+CONFIRMED theo yêu cầu mới nhất: ngày nghiệp vụ hóa đơn quyết định tháng doanh thu và hoa hồng gắn hóa đơn; nhập/thu ngày 01/12 cho hóa đơn 01/11 vẫn tính vào tháng 11 khi kỳ chưa chốt. Dòng tiền giữ ngày thực thu; không chuyển Payment/CashEntry, tồn kho hoặc lịch sử thực hiện chỉ để chuyển kỳ. DRAFT tự tính lại trong transaction khi tạo/sửa/thay thế/vô hiệu hóa, chuyển ngày phải cập nhật cả kỳ cũ/mới và đúng người hưởng. GET hiển thị dự kiến mới kể cả chưa lập payroll, không cần bấm cập nhật để làm mới; APPROVED/PAID bất biến. Yêu cầu này thay mô tả cũ dùng thời điểm ghi ledger/thực hiện làm kỳ hoa hồng hóa đơn và giữ ledger nguyên kỳ khi sửa ngày. Không thay quỹ sản phẩm 5%, phân bổ tỷ trọng/làm tròn hoặc quy tắc hai KTV. Chi tiết và giới hạn tại [INVOICE_BUSINESS_DATE.md](INVOICE_BUSINESS_DATE.md).
+
+## Quản trị và nhập dữ liệu nền tảng — 01/12/2026
+
+CONFIRMED theo yêu cầu người dùng: quản trị nền tảng có tổng quan thực, danh sách tìm/lọc/phân trang, chi tiết spa và nhập Excel theo tenant được chọn, xem trước rồi xác nhận. Giữ route đăng nhập và quyền hiện hữu; không tự tạo dữ liệu demo hay nhập lịch sử tài chính. Phạm vi triển khai tạo mới khách hàng/dịch vụ/sản phẩm; chưa nhập nhân viên do model gắn tài khoản đăng nhập. Giới hạn kỹ thuật, chống trùng và không hỗ trợ cập nhật/rollback được ghi rõ là PROPOSED trong [luồng nhập](PLATFORM_DATA_IMPORT.md).
+
+## Điện thoại tùy chọn và lương nháp tự cập nhật — 30/11/2026
+
+CONFIRMED theo yêu cầu mới nhất: khách hàng không bắt buộc có số điện thoại; thiếu/rỗng/toàn khoảng trắng đều hợp lệ. Có nhập vẫn chuẩn hóa, kiểm định dạng và trùng trong spa như trước. Lương DRAFT tự cập nhật hoa hồng khi bán hàng/thu tiền/điều chỉnh đủ điều kiện; APPROVED/PAID bất biến. Yêu cầu này thay việc bắt bấm Cập nhật nháp sau mỗi phát sinh bán hàng; quy trình duyệt, nghỉ, thưởng/khấu trừ và guard số tiền không thay đổi.
+
+CONFIRMED theo xác nhận tiếp theo: mỗi dòng sản phẩm lưu người bán riêng. Giữ nguyên tổng quỹ 5% và làm tròn tổng cấp hóa đơn, phân bổ theo tỷ trọng giá trị sản phẩm đã thu của từng người; phần lẻ xử lý ổn định, xác định được, không làm tròn 5% riêng từng người. Dịch vụ lưu/hiển thị đủ hai KTV theo thứ tự chọn; người đầu là KTV chính và hưởng toàn bộ hoa hồng cố định hiện có, không chia đôi hoặc nhân đôi. DRAFT tự cập nhật, APPROVED/PAID bất biến. Quyết định này thay các mô tả chỉ lưu người bán ở cấp hóa đơn và chỉ lưu/gửi KTV đầu tiên; không khôi phục người chưa từng được lưu trong lịch sử.
+
+## Quản trị nền tảng Spa — 30/11/2026
+
+CONFIRMED bổ sung theo yêu cầu sửa review: không lưu verifier mật khẩu nhanh trong fingerprint; suspend chặn tạo event/reminder và gửi event đã chờ. Sửa thông tin OWNER không đổi active; bật/tắt là thao tác riêng có phiên bản và trả 409 khi cũ. URL ảnh mới phải đi qua guard; purge/invalidate cache URL cũ là cổng phát hành bắt buộc, không thực hiện thao tác Production trong phiên này.
+
+CONFIRMED theo yêu cầu mới nhất: SpaCare tự cấp spa và OWNER, không đăng ký spa công khai. Chỉ PLATFORM_ADMIN quản trị danh sách, tạo spa/OWNER/Control nguyên tử, sửa slug/thông tin/công khai, tạm ngưng/kích hoạt và quản lý OWNER/thu hồi phiên theo spa. OWNER và STAFF không có quyền nền tảng. Không xóa cứng spa hoặc dữ liệu nghiệp vụ; ghi audit không chứa bí mật. Yêu cầu này mở rộng mô hình ba vai trò tenant, không nâng OWNER thành quyền toàn hệ thống.
+
+PROPOSED kỹ thuật: identity/session nền tảng tách collection và cookie; bootstrap nội bộ có dry-run và xác nhận môi trường. Xem [PLATFORM_SPA_ADMIN.md](PLATFORM_SPA_ADMIN.md).
+
 ## Chọn nhân viên bán sản phẩm — 29/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED theo yêu cầu người dùng: Thu ngân có sản phẩm phải chọn Nhân viên bán sản phẩm từ nhân sự active cùng spa; STAFF mặc định chọn mình ở giao diện, OWNER hoặc tài khoản có quyền thu ngân được chọn người khác. Backend xác thực tài khoản được chọn và quyền người thao tác, không tự thay lựa chọn thiếu bằng người đăng nhập. Người thao tác giao dịch và người bán/nhận hoa hồng lưu riêng; hoa hồng vẫn cố định 5% phần thực thu sản phẩm, không gồm dịch vụ/gói. Không hồi tố lịch sử hoặc thay quyền bán/thu tiền hiện hành. Yêu cầu này thay riêng quy tắc tự lấy người thao tác làm người bán ở phần hoa hồng sản phẩm bên dưới.
@@ -82,7 +104,7 @@ Danh sách đối chiếu từ form tạo/model: khách, ngày hóa đơn, nội
 
 CONFIRMED: không mất buổi đã dùng, dịch vụ đã thực hiện, nguồn tiền, tồn kho hoặc lương chốt. Các hạn chế kỹ thuật bảo thủ và quy trình còn thiếu được ghi PROPOSED trong BR-INV-CONTENT-001. Chỉ local, không sửa dữ liệu thật/deploy/commit/merge.
 
-OPEN về dữ liệu KTV: Thu ngân có điều khiển chọn nhiều KTV nhưng cashierActions hiện chỉ gửi phần tử đầu; model dòng chỉ lưu performerId. Form sửa điền đúng một KTV đã lưu, không thể phục hồi những người chưa được lưu. Chưa bổ sung model nhiều KTV hay quy tắc chia hoa hồng mới trong thay đổi này.
+Lịch sử, được bổ sung bởi xác nhận 30/11/2026: trước đây Thu ngân chỉ gửi phần tử KTV đầu và model chỉ lưu performerId. Phiên bản mới lưu danh sách theo thứ tự, giữ hoa hồng cho KTV đầu. Không thể phục hồi người chưa từng được lưu trong lịch sử cũ.
 
 ## Ngày thực nhận khi lập hóa đơn hồi tố — 08/11/2026
 

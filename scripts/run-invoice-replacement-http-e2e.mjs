@@ -4,7 +4,7 @@ import { access, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
-import { assertConnectedServerIdentity, assertIntegrationEnvironment, inspectIntegrationSchema } from '../tests/integration-safety.ts';
+import { INTEGRATION_ENV, assertConnectedServerIdentity, assertIntegrationEnvironment, inspectIntegrationSchema } from '../tests/integration-safety.ts';
 import { allModels } from '../src/lib/models.ts';
 import { createInvoiceReplacementHttpFixture, verifyInvoiceReplacementHttpFixture } from '../tests/invoice-replacement-http-fixture.ts';
 import { connect } from '../src/lib/db.ts';
@@ -13,14 +13,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outputs = path.join(root, 'outputs');
 const mongoBinary = path.join(outputs, 'mongo-bin', 'mongod-x64-win32-8.0.16.exe');
 const appOrigin = 'http://127.0.0.1:3223';
-const mongoUri = 'mongodb://127.0.0.1:27018/spacare_test?replicaSet=rs0&directConnection=true';
 const safeEnv = {
-  NODE_ENV: 'test',
-  SPACARE_ENV: 'integration',
-  SPACARE_TARGET_DATABASE: 'spacare_test',
-  SPACARE_INTEGRATION_ISOLATED: 'local-rs0',
+  ...INTEGRATION_ENV,
   SPACARE_WRITE_FREEZE: 'OFF',
-  MONGODB_URI: mongoUri,
   APP_ORIGIN: appOrigin,
 };
 
@@ -33,24 +28,24 @@ function assertEnvironment() {
     throw new Error('BLOCKED: CI is not an audited isolated E2E environment.');
   }
   Object.assign(process.env, safeEnv);
-  assertIntegrationEnvironment(process.env);
+  return assertIntegrationEnvironment(process.env);
 }
 
-async function assertPortFree(port) {
+async function assertPortFree(port, host) {
   await new Promise((resolve, reject) => {
     const server = createServer();
     server.once('error', error => reject(new Error(`BLOCKED: local test port ${port} is already in use.`)));
-    server.listen(port, '127.0.0.1', () => server.close(error => error ? reject(error) : resolve()));
+    server.listen(port, host, () => server.close(error => error ? reject(error) : resolve()));
   });
 }
 
-async function waitForMongoProcess(processHandle, mongoLog) {
+async function waitForMongoProcess(processHandle, mongoLog, target) {
   const deadline = Date.now() + 30_000;
   let lastError;
   while (Date.now() < deadline) {
     if (processHandle.exitCode !== null) throw new Error(`BLOCKED: temporary mongod exited early. ${mongoLog.slice(-2000)}`);
     try {
-      const socket = connectSocket({ host: '127.0.0.1', port: 27018 });
+      const socket = connectSocket({ host: target.host, port: target.port });
       await new Promise((resolve, reject) => {
         socket.once('connect', resolve);
         socket.once('error', reject);
@@ -65,13 +60,13 @@ async function waitForMongoProcess(processHandle, mongoLog) {
   throw new Error(`BLOCKED: temporary mongod did not start. ${String(lastError || '')}`);
 }
 
-async function waitForPrimary(connection, processHandle, mongoLog) {
+async function waitForPrimary(connection, processHandle, mongoLog, target) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (processHandle.exitCode !== null) throw new Error(`BLOCKED: temporary mongod exited. ${mongoLog.slice(-2000)}`);
     try {
       const hello = await connection.db.admin().command({ hello: 1 });
-      if (hello.setName === 'rs0' && hello.isWritablePrimary === true) return;
+      if (hello.setName === target.replicaSet && hello.isWritablePrimary === true) return;
     } catch {
       await new Promise(resolve => setTimeout(resolve, 250));
       continue;
@@ -127,38 +122,42 @@ let fixturePath;
 let outcome = 'FAIL';
 
 try {
-  assertEnvironment();
+  const target = assertEnvironment();
   await access(mongoBinary);
-  await assertPortFree(27018);
+  await assertPortFree(target.port, target.host);
   await assertPortFree(3223);
   sandbox = await mkdtemp(path.join(outputs, 'spacare-http-e2e-'));
   const dbPath = path.join(sandbox, 'mongo');
   const { mkdir } = await import('node:fs/promises');
   await mkdir(dbPath);
-  mongod = spawn(mongoBinary, ['--bind_ip', '127.0.0.1', '--port', '27018', '--replSet', 'rs0', '--dbpath', dbPath, '--quiet'], {
+  mongod = spawn(mongoBinary, ['--bind_ip', target.host, '--port', String(target.port), '--replSet', target.replicaSet, '--dbpath', dbPath, '--quiet'], {
     cwd: root,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   mongod.stdout.setEncoding('utf8').on('data', chunk => { mongoLog = (mongoLog + chunk).slice(-12_000); });
   mongod.stderr.setEncoding('utf8').on('data', chunk => { mongoLog = (mongoLog + chunk).slice(-12_000); });
-  await waitForMongoProcess(mongod, mongoLog);
+  await waitForMongoProcess(mongod, mongoLog, target);
 
-  adminConnection = await mongoose.createConnection('mongodb://127.0.0.1:27018/admin?directConnection=true', {
+  const adminUri = new URL(target.uri);
+  adminUri.pathname = '/admin';
+  adminUri.search = '';
+  adminUri.searchParams.set('directConnection', 'true');
+  adminConnection = await mongoose.createConnection(adminUri.toString(), {
     serverSelectionTimeoutMS: 5_000,
   }).asPromise();
   const hello = await adminConnection.db.admin().command({ hello: 1 });
   if (hello.setName) throw new Error('BLOCKED: unexpectedly found a pre-existing replica set.');
   await adminConnection.db.admin().command({
-    replSetInitiate: { _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27018' }] },
+    replSetInitiate: { _id: target.replicaSet, members: [{ _id: 0, host: `${target.host}:${target.port}` }] },
   });
-  await waitForPrimary(adminConnection, mongod, mongoLog);
+  await waitForPrimary(adminConnection, mongod, mongoLog, target);
   await adminConnection.close();
   adminConnection = undefined;
 
   await connect();
   appConnected = true;
-  const target = assertIntegrationEnvironment(process.env);
-  await assertConnectedServerIdentity(mongoose.connection, target);
+  const connectedTarget = assertIntegrationEnvironment(process.env);
+  await assertConnectedServerIdentity(mongoose.connection, connectedTarget);
   for (const model of allModels) {
     await model.createCollection();
     await model.createIndexes();
