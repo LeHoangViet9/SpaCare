@@ -15,7 +15,8 @@ export function middleware(request: NextRequest) {
   const isWorkspace = pathname === '/workspace' || pathname.startsWith('/workspace/');
   const isCustomer = pathname === '/customer' || pathname.startsWith('/customer/');
 
-  if (isWriteFrozen() && pathname !== '/maintenance' && (isWorkspace || isCustomer || pathname === '/booking')) {
+  const canLoadWorkspacePage = isWorkspace && request.method === 'GET';
+  if (isWriteFrozen() && pathname !== '/maintenance' && (isCustomer || pathname === '/booking' || (isWorkspace && !canLoadWorkspacePage))) {
     return NextResponse.rewrite(new URL('/maintenance', request.url));
   }
 

@@ -132,3 +132,49 @@ test('write freeze allows only exact tenant login POST and keeps business writes
     else process.env.SPACARE_WRITE_FREEZE = previous;
   }
 });
+
+test('write freeze keeps workspace GET behind authentication while allowing authenticated page requests', async () => {
+  const previous = process.env.SPACARE_WRITE_FREEZE;
+  process.env.SPACARE_WRITE_FREEZE = 'ON';
+  try {
+    for (const path of ['/workspace', '/workspace/invoices?from=2026-12-01']) {
+      const response = middleware(new NextRequest(new URL(path, 'http://localhost:3000'), {
+        method: 'GET', headers: { cookie: 'spacare_session=synthetic-session-token' },
+      }));
+      assert.equal(response.status, 200, `${path} should pass middleware for page-level session/role validation`);
+      assert.equal(response.headers.get('x-middleware-next'), '1');
+      assert.equal(response.headers.get('x-middleware-rewrite'), null);
+    }
+
+    const unauthenticated = middleware(new NextRequest('http://localhost:3000/workspace?section=invoices', { method: 'GET' }));
+    assert.equal(unauthenticated.status, 307);
+    assert.ok(unauthenticated.headers.get('location')?.includes('/login?returnTo='));
+
+    const serverActionPost = middleware(new NextRequest('http://localhost:3000/workspace', {
+      method: 'POST', headers: { cookie: 'spacare_session=synthetic-session-token' },
+    }));
+    assert.equal(serverActionPost.status, 503);
+    assert.equal((await serverActionPost.json()).code, 'WRITE_FREEZE');
+  } finally {
+    if (previous === undefined) delete process.env.SPACARE_WRITE_FREEZE;
+    else process.env.SPACARE_WRITE_FREEZE = previous;
+  }
+});
+
+test('write freeze OFF preserves workspace middleware behavior', () => {
+  const previous = process.env.SPACARE_WRITE_FREEZE;
+  process.env.SPACARE_WRITE_FREEZE = 'OFF';
+  try {
+    const authenticated = middleware(new NextRequest('http://localhost:3000/workspace', {
+      method: 'GET', headers: { cookie: 'spacare_session=synthetic-session-token' },
+    }));
+    assert.equal(authenticated.headers.get('x-middleware-next'), '1');
+
+    const unauthenticated = middleware(new NextRequest('http://localhost:3000/workspace', { method: 'GET' }));
+    assert.equal(unauthenticated.status, 307);
+    assert.ok(unauthenticated.headers.get('location')?.includes('/login?returnTo='));
+  } finally {
+    if (previous === undefined) delete process.env.SPACARE_WRITE_FREEZE;
+    else process.env.SPACARE_WRITE_FREEZE = previous;
+  }
+});
