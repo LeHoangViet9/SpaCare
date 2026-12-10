@@ -1,5 +1,17 @@
 # API nội bộ
 
+## CORRECT/VOID và hoàn bù TreatmentUse — 08/12/2026
+
+`previewInvoiceAdjustment` / `applyInvoiceAdjustment` tiếp tục là luồng CORRECT/VOID duy nhất. OWNER được xác minh tại server trong transaction; giữ expectedUpdatedAt, previewToken, idempotency, spa scope, sổ ngày, audit và các guard payroll/ledger hiện có. CORRECT content cho phép `customerId` mới trong cùng spa chỉ khi mọi tham chiếu có thể chuyển an toàn; backend chặn khoản thu, lịch, lượt dùng, hoa hồng, quà, kho, opening balance/chuyển sổ và chuỗi chứng từ chưa đối soát. Hợp lệ thì `Invoice` và Treatment chưa dùng chuyển khách cùng transaction.
+
+VOID nhận bổ sung `returnUseIds?: ObjectId[1..100]` (không trùng) và `unperformedConfirmed?: true`. Nếu có lượt, bắt buộc confirmation literal true và lý do VOID hiện có không rỗng. `GET /api/invoices/:id` cho OWNER trả `returnUseCandidates[]` với session number, package name, eligibility và blockedReason. Candidate cần hóa đơn SESSION liên kết chính xác cùng spa đã CANCELLED, không có bằng chứng thực hiện/ảnh hưởng tiền/lịch còn hiệu lực/ledger hoa hồng. Preview và apply đều kiểm tra lại các điều kiện này trong transaction; evidence liên kết tham gia preview token để chặn preview cũ. Thiếu hóa đơn, sai spa hoặc dữ liệu không đầy đủ trả lý do đối soát.
+
+J1 — theo OWNER: các TreatmentUse do luồng hiện tại tạo đều là lượt đã ghi nhận thực hiện; API chặn restoration cho mọi TreatmentUse hiện có, kể cả OWNER xác nhận và invoice/appointment đã CANCELLED. Appointment evidence được đối chiếu cùng spa, treatment, customer, service và Audit hủy có lý do khớp. Không có candidate restoration hiện hành được phép apply; cần đối soát riêng.
+
+Apply đọc tuần tự mọi TreatmentUse và TreatmentUseAdjustment của gói, xác minh nguồn/quota/counter/lịch sử liên tục, hóa đơn SESSION, evidence, appointment, tài chính và commission trong transaction; mỗi lượt chỉ được hoàn một lần theo unique index `(spaId,treatmentUseId)`. Counter chỉ được cập nhật sau kiểm tra; TIME dùng `usedSessions`, SESSIONS dùng `remaining` (và `usedSessions` nếu có). Tạo TreatmentUse mới cũng bị chặn khi counter/quota nền không khớp lịch sử; không tự đánh số/sửa dữ liệu cũ. Báo cáo nhân viên trừ đúng adjustment hợp lệ cùng spa, đúng liên kết và actor; adjustment sai hoặc trùng không trừ. Thiếu nền hoặc mismatch trả 409 tiếng Việt kèm lý do, không ghi một phần. Retry cùng key trả kết quả cũ; key mới/VOID lần nữa không hoàn lượt trùng. STAFF/role khác bị từ chối.
+
+Action `treatment` chỉ tạo gói có `totalSessions` và server lưu `packageType=SESSIONS`; hồ sơ lịch sử thiếu loại gói không được tự backfill.
+
 ## Hóa đơn nhập trễ và lương tự cập nhật — 01/12/2026 (cập nhật 02/12/2026)
 
 Không đổi payload/quyền/session. invoice/serviceInvoice/productInvoice/sellPackage/checkout tiếp tục nhận issuedOn; doanh thu và hoa hồng hóa đơn dùng ngày này theo contract Invoice.createdAt, không dùng recordedAt hoặc ngày thu. Khoản hoa hồng mới và các ledger chưa thuộc snapshot chốt lương luôn ghi `earnedAt` theo tháng của ngày hóa đơn, không tự nhảy sang tháng sau chỉ vì tồn tại Payroll `APPROVED`/`PAID` trong tháng. correctInvoiceDate, updateInvoice và applyInvoiceAdjustment chuyển kỳ ledger chưa chốt và tính lại DRAFT trong transaction, retry không thêm ledger; audit ghi trước/sau kỳ. Preview điều chỉnh đưa commissionPeriods vào dependency token. Không tự đổi ngày Payment/CashEntry/StockMovement/performedAt. Cờ adjustPaymentDates riêng của luồng sửa ngày thu đã có không được tự bật để chuyển kỳ hoa hồng.
@@ -135,9 +147,9 @@ PROPOSED kỹ thuật theo BR-INV-TECH-UI-001 CONFIRMED: loadInvoiceAdjustment d
 
 Đính chính KTV vẫn gửi content.serviceItems với sourceIndex/key/serviceId/total gốc và performerId mới, reason/expectedUpdatedAt/expectedPreview/confirmed/Idempotency-Key hiện có. Không gửi ngày hay receiptCorrections trong chế độ correctionOnly. Backend giữ owner/spa/nguồn/commission/payroll guard; không đổi chữ ký/thời điểm/khoản thu. Preview và lịch sử GET invoice thêm reconciliation.content.serviceCorrections (có performerName trước/sau) để hiển thị rõ. Không thêm action cấp quyền hoặc bỏ guard khi API chưa có nguồn.
 
-## Thu hẹp content theo hóa đơn đang sửa — 08/11/2026
+## [Lịch sử — quy tắc đổi khách đã được thay thế có điều kiện bởi BR-INV-CORRECT-VOID-002] Thu hẹp content theo hóa đơn đang sửa — 08/11/2026
 
-PROPOSED kỹ thuật theo BR-INV-EDIT-SCOPE-001 CONFIRMED: CORRECT content không cho đổi customerId; client mới bỏ hoàn toàn field này. Giữ schema optional để client cũ gửi cùng ID là no-op; ID khác trả 409, kể cả khách cùng spa hoặc hóa đơn chưa thu. serviceItems/productItems/packageItems chỉ được thay/thêm/bỏ trong loại có dòng canonical ban đầu. Thêm loại vắng mặt hoặc participantIds mới khi không có gói trả 409 trước khi ghi. Mảng rỗng vắng mặt không đổi vẫn no-op; loại có thể bỏ hết nếu hóa đơn còn nội dung khác hợp lệ theo guard cũ. Không đổi payload VOID/thu tiền, quyền OWNER, preview hash/transaction/idempotency/audit hoặc schema tiền/kho/quyền lợi.
+Lịch sử: CORRECT content từng không cho đổi customerId. Theo BR-INV-CORRECT-VOID-002, đổi cùng spa nay chỉ được khi không có phụ thuộc cần chuyển/đối soát; nếu không, backend trả 409. Giới hạn serviceItems/productItems/packageItems theo loại ban đầu và các guard tiền/kho/quyền lợi vẫn giữ nguyên.
 
 ## VOID kèm đảo khoản thu nhập nhầm — 08/11/2026
 

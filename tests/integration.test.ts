@@ -46,6 +46,7 @@ import type { PlatformActor } from '../src/lib/platform-auth';
 import { GET as productImageGET } from '../src/app/api/product-images/[id]/route';
 import { Notification, ActivityNotification, Session, PlatformAdmin, PlatformAudit, PlatformRequest } from '../src/lib/models';
 import { assertConnectedServerIdentity, assertIntegrationEnvironment, inspectIntegrationSchema } from './integration-safety';
+import { cleanupIntegrationFixtures, finalizeIntegrationRun } from './integration-cleanup';
 
 async function scopedTransactionSnapshot(spaId:mongoose.Types.ObjectId){
   const rows:Record<string,unknown>={};
@@ -55,11 +56,13 @@ async function scopedTransactionSnapshot(spaId:mongoose.Types.ObjectId){
 
 test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và chốt ngày', async t => {
   // Fail closed before the MongoDB driver is allowed to create a connection.
-  const target = assertIntegrationEnvironment(process.env);
-  await connect();
   let spaId: mongoose.Types.ObjectId | undefined;
   const extraSpaIds: mongoose.Types.ObjectId[] = [];
+  let hasPrimaryError = false;
+  let primaryError: unknown;
   try {
+    const target = assertIntegrationEnvironment(process.env);
+    await connect();
     // Both checks are read-only and must pass before the first fixture mutation.
     await assertConnectedServerIdentity(mongoose.connection, target);
     await inspectIntegrationSchema(mongoose.connection, allModels);
@@ -106,7 +109,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const service = await Service.create({spaId,name:'Old entitlement',price:100000,active:true});
       const replacement = await Service.create({spaId,name:'New entitlement',price:200000,active:true});
       const bill = await Invoice.create({spaId,customerId:customer._id,serviceId:service._id,kind:'PACKAGE',description:'Original purchase',total:100000,paid:100000,status:'PAID'});
-      const plan = await Treatment.create({spaId,customerId:customer._id,invoiceId:bill._id,serviceId:service._id,name:'Original plan',totalSessions:5,remaining:3,status:'ACTIVE'});
+      const plan = await Treatment.create({spaId,customerId:customer._id,invoiceId:bill._id,serviceId:service._id,name:'Original plan',packageType:'SESSIONS',totalSessions:5,remaining:3,status:'ACTIVE'});
       const use = await TreatmentUse.create({spaId,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,performedAt:new Date(),sessionNumber:1,signature:signed,snapshot:'immutable original snapshot',digest:'original'});
       const cash = await CashEntry.create({spaId,customerId:customer._id,actorId:owner._id,amount:100000,direction:'IN',method:'CASH',kind:'PAYMENT',day:spaDay()});
       const receipt = await Payment.create({spaId,invoiceId:bill._id,receiptId:cash._id,amount:100000});
@@ -152,10 +155,9 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       assert.equal(profile.canEditTreatments,true);assert.equal(profile.rows[0].recordedUseCount,1);assert.equal(profile.rows[0].adjustments.length,2);
       assert.ok(profile.editablePackageTemplates.some(row=>String(row._id)===String(chosen._id)));
       assert.equal((await readCustomerHistory({...employee,id:String(cashier._id),cashier:true},String(customer._id),'treatments',1)).editablePackageTemplates.length,0);
-      const next=await call('use',{treatmentId:String(plan._id),staffId:String(staff._id),remainingBefore:6});
-      const nextUse=await TreatmentUse.findById(next.id);
-      assert.equal(nextUse!.sessionNumber,3);
-      assert.equal(JSON.parse(nextUse!.snapshot!).name,chosen.name);
+      await assert.rejects(call('use',{treatmentId:String(plan._id),staffId:String(staff._id),remainingBefore:6}),(e:any)=>e.status===409&&/Counter liệu trình không khớp lịch sử/.test(e.message));
+      assert.equal(await TreatmentUse.countDocuments({spaId,treatmentId:plan._id}),1,'mismatched legacy counter must not create or renumber a use');
+      assert.equal((await Treatment.findById(plan._id))!.remaining,6,'the owner edit is preserved without automatic counter repair');
       assert.equal(await history(),before);
     });
     await t.test('treatment edit preview count matches historical uses when Treatment counters are stale',async()=>{
@@ -1738,7 +1740,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     assert.equal(await CashEntry.countDocuments({ spaId }), cashBeforeDeposit+1);
     await assert.rejects(operate(employee, 'cash', { direction: 'IN', amount: 1000, method: 'CASH', note: 'Không được phép' }, randomUUID()));
     await assert.rejects(call('invoice', { customerId: String(new mongoose.Types.ObjectId()), serviceId: service.id }));
-    const treatment = await call('treatment', { invoiceId: invoice.id, name: 'Gói một buổi', totalSessions: 1 });
+    const treatment = await call('treatment', { invoiceId: invoice.id, name: 'Gói một buổi', packageType:'SESSIONS', totalSessions: 1 });
     await assert.rejects(call('use', { treatmentId: treatment.id, method: 'ALTERNATIVE', reason: '', evidenceReference: 'MSG-001' }));
     const uses = await Promise.allSettled([1, 2].map(() => call('use', { treatmentId: treatment.id, signature: signed, remainingBefore: 1, staffId:actor.id })));
     assert.equal(uses.filter(r => r.status === 'fulfilled').length, 1);
@@ -3086,15 +3088,25 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     await t.test('late invoice business date: revenue, commissions, automatic drafts, receipt preservation and settled locks',()=>invoiceBusinessDateIntegration(extraSpaIds));
     await t.test('package advisor replacement: preservation, rounding, chain, payroll, race and rollback',()=>invoiceReplacementIntegration(extraSpaIds));
     await t.test('P2 replacement: real transfer, distinct ledger timestamps, payroll periods and scoped legacy migration',()=>invoiceReplacementP2Integration(extraSpaIds));
+  } catch (error) {
+    hasPrimaryError = true;
+    primaryError = error;
   } finally {
-    if (spaId) {
-      const fixtureSpaIds = [spaId, ...extraSpaIds];
-      const imageBucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db!, { bucketName: 'product_images' });
-      const fixtureImages = await imageBucket.find({ 'metadata.spaId': { $in: fixtureSpaIds.map(String) } }).toArray();
-      for (const image of fixtureImages) await imageBucket.delete(image._id);
-      for (const model of allModels) if (model.schema.path('spaId')) await model.deleteMany({ spaId: { $in: fixtureSpaIds } });
-      await Spa.deleteMany({ _id: { $in: fixtureSpaIds } });
-    }
-    await mongoose.disconnect();
+    await finalizeIntegrationRun({
+      hasPrimaryError,
+      primaryError,
+      cleanup: async () => {
+        const fixtureSpaIds = [...new Set([...(spaId ? [spaId] : []), ...extraSpaIds])];
+        const connected = mongoose.connection.readyState === 1;
+        const db = connected ? mongoose.connection.db : undefined;
+        await cleanupIntegrationFixtures({
+          spaIds: connected ? fixtureSpaIds : [],
+          models: connected ? allModels : [],
+          Spa,
+          imageBucket: db ? () => new mongoose.mongo.GridFSBucket(db, { bucketName: 'product_images' }) : undefined,
+        });
+      },
+      disconnect: () => mongoose.disconnect(),
+    });
   }
 });

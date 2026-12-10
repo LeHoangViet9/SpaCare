@@ -1,5 +1,23 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-INV-CORRECT-VOID-002 — OWNER xác nhận chỉnh sửa, hủy và hoàn buổi — 08/12/2026
+
+**CONFIRMED theo quyết định OWNER:** chỉ OWNER được CORRECT/VOID; backend xác minh quyền trong phiên và transaction. Form có preview before/after, lý do, tác động tài chính/quyền lợi và lưu actor/thời điểm. CORRECT không tạo phiếu thu từ `paid`, không tự hoàn tiền và không đổi ngày thu/thời điểm nhập. Payroll DRAFT cập nhật theo quy tắc hiện hành; APPROVED/PAID và ledger gốc không bị ghi đè.
+
+OWNER được sửa ngày, khách, dịch vụ/sản phẩm/gói, số lượng, giá/giảm/tổng, nhân viên/KTV/người bán theo dòng khi backend chứng minh đối soát được. Đổi khách chỉ cho phép khi không có khoản thu/cọc/thẻ, lịch hẹn, lượt dùng, hoa hồng, quà/thẻ tặng, xuất kho hoặc tham chiếu chuyển sổ/đã phát sinh cần chuyển; các gói chưa dùng được chuyển cùng invoice và phải cùng spa. Thiếu hoặc không khớp nguồn thì chặn với lý do cụ thể. Sửa sản phẩm phải bù movement kho; sửa nhân viên phải bù hoa hồng theo rule hiện hành. Không sửa lịch sử tài chính/buổi đã chốt.
+
+VOID giữ Invoice trạng thái `CANCELLED`, snapshot trước hủy, actor/thời gian/lý do; giữ mọi `TreatmentUse`, Payment, ledger, invoice và movement gốc. Không tự hủy lịch, hoàn tiền thật hoặc nhập kho nếu chưa xác nhận hàng trả. OWNER chọn giữ quyền lợi, dừng quyền lợi chưa dùng, và/hoặc yêu cầu hoàn bù từng lượt sử dụng đã ghi nhưng chưa thực hiện dịch vụ. Lượt có chữ ký, lịch hẹn COMPLETED hoặc bằng chứng thực hiện bị chặn theo luồng thường.
+
+J1 — theo OWNER: mọi luồng `recordUse` hiện tại tạo TreatmentUse sau khi ghi nhận buổi đã thực hiện, gồm `performedAt` và snapshot xác nhận. Vì chưa có loại evidence nguồn được xác nhận cho TreatmentUse bị ghi nhầm nhưng chưa thực hiện, restoration hiện bị khóa cho mọi TreatmentUse; checkbox, invoice hủy hoặc Appointment CANCELLED không ghi đè evidence thực hiện. Các trường hợp này cần OWNER đối soát riêng, không sửa TreatmentUse/counter tự động.
+
+Hoàn buổi cần checkbox xác nhận nguyên văn “Tôi xác nhận khách chưa thực hiện dịch vụ này” và lý do bắt buộc. Mỗi `TreatmentUse` chỉ hoàn một lần. Số dùng hiệu lực = số lượt `TreatmentUse` gốc trừ các adjustment hợp lệ. Chỉ hỗ trợ tự động khi quota nền và counter khớp lịch sử: gói SESSIONS phải chứng minh `totalSessions - remaining` (hoặc `openingRemaining - remaining` với gói chuyển sổ) khớp số lượt hiệu lực; TIME phải có thời hạn, `usedSessions` và lịch sử số lượt liên tục khớp nhau. Gói chuyển sổ thiếu quota/counter nền cũng bị chặn. Counter lệch, thiếu quota, thiếu số thứ tự hoặc adjustment không khớp thì fail-closed, không tự suy diễn/sửa counter/ghi một phần; hướng OWNER đối soát riêng. Gói mở không giới hạn chỉ được xử lý nếu các điều kiện nền TIME nêu trên đều chứng minh được.
+
+Action `treatment` hiện chỉ nhận tổng buổi cố định; server ghi rõ `packageType=SESSIONS` để counter dùng sau này có loại gói xác định. Hồ sơ cũ thiếu loại/quota nền vẫn bị chặn, không backfill.
+
+Nếu sau này có luồng restoration được OWNER xác nhận, hóa đơn SESSION phải tồn tại cùng spa, liên kết chính xác tới lượt/liệu trình, đã hủy có actor/lý do và không có dấu vết thực hiện, ảnh hưởng tiền, khoản thu/cọc/thẻ hoặc ledger hoa hồng. Appointment trực tiếp/cùng Treatment phải cùng spa, khớp Treatment/customer/service, ở trạng thái CANCELLED và có lý do khớp Audit hủy; thiếu hoặc sai quan hệ chặn. Kiểm tra trong transaction; dữ liệu liên kết thay đổi làm preview cũ mất hiệu lực. Báo cáo số buổi nhân viên chỉ trừ adjustment hợp lệ cùng spa, liên kết đúng lượt/liệu trình/hóa đơn, có actor và snapshot hợp lệ; adjustment sai hoặc trùng không làm giảm số liệu.
+
+Adjustment là append-only và có unique theo `(spaId,treatmentUseId)`; cập nhật counter, adjustment, InvoiceAdjustment, Audit, VOID và idempotency trong cùng transaction tuần tự. Retry/đồng thời không tạo trùng; lỗi bất kỳ rollback toàn bộ.
+
 ## BR-PAYROLL-SNAPSHOT-PERIOD-001 — 02/12/2026
 
 CONFIRMED theo yêu cầu mới nhất (Phương án C): SpaCare hiện chưa áp dụng quy trình chốt lương hàng tháng. Hoa hồng phát sinh mới, hoa hồng điều chỉnh và hoa hồng khi đổi ngày hóa đơn luôn bám theo tháng của ngày nghiệp vụ hóa đơn (`Invoice.createdAt`), **không** tự động đẩy `earnedAt` sang tháng kế tiếp chỉ vì tồn tại bản ghi `Payroll` có `status` `APPROVED`/`PAID`.
@@ -151,7 +169,7 @@ CONFIRMED: OWNER chọn KTV mới cho dịch vụ lẻ độc lập đã thực 
 
 PROPOSED kỹ thuật: dùng các guard correctionOnly/technicianOnly hiện có và transaction applyInvoiceAdjustment; không dựng KTV từ ngày hóa đơn, tiền thu hoặc tên dịch vụ. Theo BR-PAYROLL-AUTO-DRAFT mới hơn, lương DRAFT tự tổng hợp ledger bù/tập ID trong transaction, xóa needsRecalculation khi tính thành công; tổng âm vẫn cần đối soát. Snapshot đã chốt không đổi. Form thiếu editContext không được âm thầm quay về chỉ ngày/tổng/khoản thu: phải tải nguồn đầy đủ hoặc báo lỗi, chưa cho lưu. Cùng form Sửa hóa đơn phục vụ cả nút sửa danh sách và nút đính chính chi tiết. Giữ luồng đính chính buổi gói đã đối soát đầy đủ đang có; không mở gói thiếu nguồn chỉ vì cần hiện KTV.
 
-## BR-INV-EDIT-SCOPE-001 — Giữ khách và loại nội dung khi sửa — 08/11/2026
+## [Lịch sử — phạm vi khách đã được mở có điều kiện bởi BR-INV-CORRECT-VOID-002] BR-INV-EDIT-SCOPE-001 — Giữ khách và loại nội dung khi sửa — 08/11/2026
 
 CONFIRMED: sửa hóa đơn giữ nguyên customerId, kể cả hóa đơn chưa có lịch sử. Form không có bộ chọn khách hoặc customerId trong patch. Các phần nội dung/nút thêm chỉ thuộc loại đã có ở hóa đơn lúc mở; không thêm chéo loại. Mixed chỉ hiện các loại thực có, không suy toàn bộ loại từ nhãn chính Invoice.kind. Dịch vụ đã thực hiện và gói đã dùng chỉ xem ngắn gọn trên form, không có sửa/bỏ dòng. Không thay lịch sử, quyền, tiền, ngày thu, tồn kho, quyền lợi hoặc hoa hồng ngoài việc thu hẹp phạm vi sửa này.
 

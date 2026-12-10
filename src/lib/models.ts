@@ -366,6 +366,22 @@ export const TreatmentUse = model('TreatmentUse', {
   performedAt: Date,
 }, [[{ spaId: 1, appointmentId: 1 }, { unique: true, partialFilterExpression: { appointmentId: { $exists: true } } }]]);
 
+// Append-only compensation for a use explicitly confirmed as not performed.
+// A source use can be returned at most once, independent of request idempotency.
+export const TreatmentUseAdjustment = model('TreatmentUseAdjustment', {
+  treatmentUseId: { type: Schema.Types.ObjectId, required: true },
+  treatmentId: { type: Schema.Types.ObjectId, required: true },
+  invoiceId: { type: Schema.Types.ObjectId, required: true },
+  actorId: { type: Schema.Types.ObjectId, required: true },
+  reason: { type: String, required: true },
+  kind: { type: String, required: true, enum: ['SESSION_RESTORATION'] },
+  before: { type: Schema.Types.Mixed, required: true },
+  after: { type: Schema.Types.Mixed, required: true },
+  effectiveUseDelta: { type: Number, required: true, enum: [-1] },
+}, [[{ spaId: 1, treatmentUseId: 1 }, { unique: true, name: 'treatment_use_adjustment_once' }],
+  [{ spaId: 1, treatmentId: 1, createdAt: -1 }],
+  [{ spaId: 1, invoiceId: 1, createdAt: -1 }]]);
+
 export const Commission = model('Commission', {
   cancelledAt: Date,
   staffId: id, staffName: String, serviceId: optionalId, serviceName: String, customerId: id,
@@ -513,6 +529,7 @@ export const allModels = [
   CashEntry,
   Treatment,
   TreatmentUse,
+  TreatmentUseAdjustment,
   Commission, InvoiceLineCommission,
   Payroll,
   StaffLeave,

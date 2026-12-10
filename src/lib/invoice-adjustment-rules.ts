@@ -15,6 +15,8 @@ export const invoiceAdjustmentInput = z.object({
     .refine(rows=>new Set(rows.map(row=>row.paymentId)).size===rows.length,'Không điều chỉnh trùng khoản thu.').optional(),
   mistakenPaymentIds:z.array(id).min(1).max(100).refine(ids=>new Set(ids).size===ids.length,'Không đảo trùng khoản thu.').optional(),
   mistakenReceiptsConfirmed:z.boolean().optional(),
+  returnUseIds:z.array(id).min(1).max(100).refine(ids=>new Set(ids).size===ids.length,'Không hoàn trùng lượt sử dụng.').optional(),
+  unperformedConfirmed:z.literal(true).optional(),
   stockHandling:z.enum(['KEEP_OUT','RETURN']).optional(),
   entitlementHandling:z.enum(['KEEP','CANCEL_REMAINING']).optional(),
   giftHandling:z.enum(['KEEP','REVOKE_UNUSED']).optional(),
@@ -22,7 +24,10 @@ export const invoiceAdjustmentInput = z.object({
   expectedPreview:z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict().refine(d=>d.mode==='CORRECT'||(d.issuedOn===undefined&&d.content===undefined&&d.paid===undefined&&d.receiptCorrections===undefined),'Không sửa ngày, nội dung hoặc khoản thu khi vô hiệu hóa hóa đơn.')
   .refine(d=>d.mode==='VOID'||(d.mistakenPaymentIds===undefined&&d.mistakenReceiptsConfirmed===undefined),'Chỉ đảo khoản thu nhập nhầm trong thao tác hủy hóa đơn.')
-  .refine(d=>!d.mistakenReceiptsConfirmed||!!d.mistakenPaymentIds?.length,'Chọn khoản thu nhập nhầm cần đảo.');
+  .refine(d=>!d.mistakenReceiptsConfirmed||!!d.mistakenPaymentIds?.length,'Chọn khoản thu nhập nhầm cần đảo.')
+  .refine(d=>!d.returnUseIds?.length||d.unperformedConfirmed===true,'OWNER phải xác nhận khách chưa thực hiện dịch vụ trước khi hoàn buổi.')
+  .refine(d=>!d.unperformedConfirmed||!!d.returnUseIds?.length,'Chỉ xác nhận chưa thực hiện khi có lượt hoàn buổi được chọn.')
+  .refine(d=>d.mode==='VOID'||(!d.returnUseIds&&!d.unperformedConfirmed),'Chỉ hoàn lượt sử dụng trong thao tác VOID.');
 export const invoiceAdjustmentRefundInput = z.object({
   id, expectedUpdatedAt:z.string().datetime({offset:true}), amount:amount.refine(n=>n>0),
   method:z.enum(['CASH','BANK_TRANSFER']), reason:z.string().trim().min(1).max(2000),

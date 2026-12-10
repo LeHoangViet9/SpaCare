@@ -32,11 +32,11 @@ export async function invoiceReplacementIntegration(extraSpaIds:mongoose.Types.O
     const invoice=await Invoice.create({...scope,code:'HD'+(++sequence),customerId:customer._id,serviceId:service._id,description:'Synthetic paid package',
       kind:'PACKAGE',total,paid:total,status:'PAID',createdBy:owner._id,creatorName:owner.name,consultantId:other._id,consultantName:other.name,
       sellerId:old._id,sellerName:old.name,saleParticipants:participants,saleCommissionVersion:shared?2:1,saleCommissionAccrued:pool});
-    const treatment=await Treatment.create({...scope,invoiceId:invoice._id,customerId:customer._id,serviceId:service._id,name:'Synthetic rights',totalSessions:10,remaining:9,status:'ACTIVE'});
+    const treatment=await Treatment.create({...scope,invoiceId:invoice._id,customerId:customer._id,serviceId:service._id,name:'Synthetic rights',packageType:'SESSIONS',totalSessions:10,remaining:9,status:'ACTIVE'});
     invoice.packageItems=[{lineId:new mongoose.Types.ObjectId(),treatmentId:treatment._id,serviceId:service._id,name:'Synthetic package',total,paid:total,sellerId:old._id,sellerName:old.name}];await invoice.save();
     const session=await Invoice.create({...scope,customerId:customer._id,total:0,paid:0,kind:'SESSION',treatmentId:treatment._id});
     const appointment=await Appointment.create({...scope,customerId:customer._id,serviceId:service._id,staffId:other._id,treatmentId:treatment._id,startAt:new Date(),endAt:new Date(Date.now()+1800000),status:'COMPLETED'});
-    const use=await TreatmentUse.create({...scope,customerId:customer._id,treatmentId:treatment._id,checkoutInvoiceId:session._id,appointmentId:appointment._id,actorId:owner._id,staffId:other._id,
+    const use=await TreatmentUse.create({...scope,customerId:customer._id,treatmentId:treatment._id,checkoutInvoiceId:session._id,appointmentId:appointment._id,actorId:owner._id,staffId:other._id,sessionNumber:1,
       method:'DRAWN_SIGNATURE',signature:{version:1,strokes:[[[0.1,0.2],[0.3,0.4],[0.5,0.6]]]},signatureDigest:'synthetic-signature-digest',snapshot:'synthetic immutable signed snapshot',digest:'synthetic-digest',performedAt:new Date()});
     session.treatmentUseId=use._id;await session.save();
     const receipt=await CashEntry.create({...scope,customerId:customer._id,actorId:owner._id,amount:total,direction:'IN',method:'CASH',kind:'PAYMENT',day:spaDay()});

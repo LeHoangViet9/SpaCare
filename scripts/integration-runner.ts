@@ -29,6 +29,44 @@ export function assertIntegrationCompose(raw: string) {
 type Command = { env: NodeJS.ProcessEnv; timeout: number; inherit?: boolean };
 type CommandResult = { code: number; output: string };
 type RunCommand = (command: string, args: string[], options: Command) => Promise<CommandResult>;
+export type IntegrationMode = 'managed' | 'external-local';
+
+export function parseIntegrationMode(args: string[]): IntegrationMode {
+  if (args.length === 0) return 'managed';
+  if (args.length === 1 && args[0] === '--mode=managed') return 'managed';
+  if (args.length === 1 && args[0] === '--mode=external-local') return 'external-local';
+  throw new Error('BLOCKED [INTEGRATION_MODE]: Chỉ chấp nhận --mode=managed hoặc --mode=external-local.');
+}
+
+const EXTERNAL_LOCAL_URI = 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true';
+type IntegrationTraceEvent = 'uri-exact-comparison' | 'uri-exact-match' | 'uri-parse' | 'environment-guard' | 'managed-docker' | 'prepare' | 'test-process';
+
+function observe(trace: ((event: IntegrationTraceEvent) => unknown) | undefined, event: IntegrationTraceEvent) {
+  try {
+    const result = trace?.(event);
+    if (result && (typeof result === 'object' || typeof result === 'function'))
+      void Promise.resolve(result).catch(() => { /* Observation must never affect runner behavior. */ });
+  } catch { /* Observation must never affect runner behavior. */ }
+}
+
+export function assertExternalLocalUri(raw: string, trace?: (event: IntegrationTraceEvent) => unknown) {
+  observe(trace, 'uri-exact-comparison');
+  if (raw !== EXTERNAL_LOCAL_URI)
+    throw new Error('BLOCKED [EXTERNAL_LOCAL_URI]: URI phải khớp chính xác target external-local đã duyệt.');
+  observe(trace, 'uri-exact-match');
+  observe(trace, 'uri-parse');
+  let uri: URL;
+  try { uri = new URL(raw); } catch { throw new Error('BLOCKED [EXTERNAL_LOCAL_URI]: URI local không hợp lệ.'); }
+  if (uri.protocol !== 'mongodb:' || uri.username || uri.password
+    || uri.hostname !== '127.0.0.1' || uri.port !== '27019'
+    || uri.pathname !== '/spacare_test' || uri.hash
+    || [...uri.searchParams.entries()].length !== 2 || uri.searchParams.getAll('replicaSet').length !== 1
+    || uri.searchParams.get('replicaSet') !== 'rs0'
+    || uri.searchParams.getAll('directConnection').length !== 1
+    || uri.searchParams.get('directConnection') !== 'true')
+    throw new Error('BLOCKED [EXTERNAL_LOCAL_URI]: Chỉ chấp nhận 127.0.0.1:27019/spacare_test với replicaSet=rs0 và directConnection=true.');
+  return raw;
+}
 
 /** No shell, env-file loading, teardown or volume deletion. */
 export const runCommand: RunCommand = (command, args, options) => new Promise((resolve, reject) => {
@@ -99,14 +137,21 @@ type Dependencies = {
   run?: RunCommand;
   prepare?: typeof prepareIntegrationDatabase;
   log?: (message: string) => void;
+  /** Test seam. Any supplied URI still passes the exact canonical validator. */
+  externalLocalUri?: string;
+  /** Test-only observation hook; event names contain no environment or URI data. */
+  trace?: (event: IntegrationTraceEvent) => unknown;
 };
 
-export async function runIntegration({ env: inherited = process.env, run = runCommand, prepare = prepareIntegrationDatabase, log = console.log }: Dependencies = {}) {
+export async function runIntegration({ env: inherited = process.env, run = runCommand, prepare = prepareIntegrationDatabase, log = console.log, mode = 'managed', externalLocalUri = EXTERNAL_LOCAL_URI, trace }: Dependencies & { mode?: IntegrationMode } = {}) {
+  const notify = (event: IntegrationTraceEvent) => observe(trace, event);
   const env: NodeJS.ProcessEnv = { ...inherited, ...INTEGRATION_ENV };
   // A parent process cannot inject env-file/preload flags into the test child.
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
   delete env.TSX_TSCONFIG_PATH;
+  if (mode === 'external-local') env.MONGODB_URI = assertExternalLocalUri(externalLocalUri, notify);
+  notify('environment-guard');
   assertIntegrationEnvironment(env); // Hosted/CI guards remain enforced, not cleared.
 
   async function check(command: string, args: string[], code: string, hint: string, timeout = 30_000) {
@@ -120,23 +165,32 @@ export async function runIntegration({ env: inherited = process.env, run = runCo
     return result.output;
   }
 
-  log('Kiểm tra Docker CLI, daemon và Docker Compose…');
-  await check('docker', ['--version'], 'DOCKER_CLI', 'Cần cài Docker và thêm docker vào PATH');
-  // Avoid starting a remote daemon while testing a different server on local loopback.
-  const endpoint = !inherited.DOCKER_CONTEXT && inherited.DOCKER_HOST || (await check('docker', ['context', 'inspect', ...(inherited.DOCKER_CONTEXT ? [inherited.DOCKER_CONTEXT] : []), '--format', '{{.Endpoints.docker.Host}}'], 'DOCKER_CONTEXT', 'Không đọc được Docker context hiện tại'));
-  if (!/^(?:npipe:\/\/|unix:\/\/|tcp:\/\/(?:127\.0\.0\.1|localhost):\d+$)/.test(endpoint))
-    throw new Error('BLOCKED [DOCKER_CONTEXT]: Chỉ dùng Docker daemon local (npipe/unix/loopback), không dùng context remote.');
-  await check('docker', ['info', '--format', '{{.ServerVersion}}'], 'DOCKER_DAEMON', 'Docker daemon chưa sẵn sàng; mở Docker Desktop hoặc khởi động Docker Engine');
-  await check('docker', ['compose', 'version'], 'DOCKER_COMPOSE', 'Cần Docker Compose v2 hỗ trợ up --wait');
-  const config = await check('docker', [...compose, 'config', '--format', 'json'], 'COMPOSE_CONFIG', 'Không resolve được cấu hình Compose riêng của spa-admin');
-  assertIntegrationCompose(config);
-  log('Khởi động MongoDB từ compose.yaml và đợi healthcheck…');
-  await check('docker', [...compose, 'up', '--detach', '--wait', '--wait-timeout', '90', 'mongo'], 'MONGO_START', 'Không khởi động được MongoDB test; kiểm tra image mongo:8.0, cổng 27019 và container cùng project', 180_000);
-  log('Khởi tạo/kiểm tra replica set rs0…');
-  await check('docker', [...compose, 'run', '--rm', '--no-deps', 'mongo-init'], 'RS_INIT', 'Không khởi tạo/kiểm tra được rs0; giữ nguyên volume để kiểm tra', 60_000);
+  if (mode === 'managed') {
+    notify('managed-docker');
+    log('Kiểm tra Docker CLI, daemon và Docker Compose…');
+    await check('docker', ['--version'], 'DOCKER_CLI', 'Cần cài Docker và thêm docker vào PATH');
+    // Avoid starting a remote daemon while testing a different server on local loopback.
+    const endpoint = !inherited.DOCKER_CONTEXT && inherited.DOCKER_HOST || (await check('docker', ['context', 'inspect', ...(inherited.DOCKER_CONTEXT ? [inherited.DOCKER_CONTEXT] : []), '--format', '{{.Endpoints.docker.Host}}'], 'DOCKER_CONTEXT', 'Không đọc được Docker context hiện tại'));
+    if (!/^(?:npipe:\/\/|unix:\/\/|tcp:\/\/(?:127\.0\.0\.1|localhost):\d+$)/.test(endpoint))
+      throw new Error('BLOCKED [DOCKER_CONTEXT]: Chỉ dùng Docker daemon local (npipe/unix/loopback), không dùng context remote.');
+    await check('docker', ['info', '--format', '{{.ServerVersion}}'], 'DOCKER_DAEMON', 'Docker daemon chưa sẵn sàng; mở Docker Desktop hoặc khởi động Docker Engine');
+    await check('docker', ['compose', 'version'], 'DOCKER_COMPOSE', 'Cần Docker Compose v2 hỗ trợ up --wait');
+    const config = await check('docker', [...compose, 'config', '--format', 'json'], 'COMPOSE_CONFIG', 'Không resolve được cấu hình Compose riêng của spa-admin');
+    assertIntegrationCompose(config);
+    log('Khởi động MongoDB từ compose.yaml và đợi healthcheck…');
+    await check('docker', [...compose, 'up', '--detach', '--wait', '--wait-timeout', '90', 'mongo'], 'MONGO_START', 'Không khởi động được MongoDB test; kiểm tra image mongo:8.0, cổng 27019 và container cùng project', 180_000);
+    log('Khởi tạo/kiểm tra replica set rs0…');
+    await check('docker', [...compose, 'run', '--rm', '--no-deps', 'mongo-init'], 'RS_INIT', 'Không khởi tạo/kiểm tra được rs0; giữ nguyên volume để kiểm tra', 60_000);
+  } else if (mode === 'external-local') {
+    log('Dùng MongoDB local đã có; Docker/Compose và khởi tạo replica set bị tắt trong chế độ này…');
+  } else {
+    throw new Error('BLOCKED [INTEGRATION_MODE]: Chế độ integration không hợp lệ.');
+  }
   log('Đợi PRIMARY, xác minh spacare_test và chuẩn bị collections/indexes test…');
+  notify('prepare');
   await prepare(env);
   log('Chạy integration tests trên spacare_test…');
+  notify('test-process');
   let result: CommandResult;
   try {
     result = await run(process.execPath, ['--import', 'tsx', '--test', 'tests/integration.test.ts'], { env, timeout: 600_000, inherit: true });

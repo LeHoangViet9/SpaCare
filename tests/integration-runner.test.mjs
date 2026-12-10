@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { prepareIntegrationDatabase, runCommand, runIntegration, assertIntegrationCompose, INTEGRATION_PROJECT, INTEGRATION_VOLUME } from '../scripts/integration-runner.ts';
+import { prepareIntegrationDatabase, runCommand, runIntegration, assertIntegrationCompose, assertExternalLocalUri, parseIntegrationMode, INTEGRATION_PROJECT, INTEGRATION_VOLUME } from '../scripts/integration-runner.ts';
 import { assertIntegrationEnvironment, INTEGRATION_ENV } from './integration-safety.ts';
 
 const topology = () => ({ name: INTEGRATION_PROJECT, services: { mongo: {
@@ -52,6 +52,175 @@ test('integration runner prepares Docker/rs0/schema before tests and overrides i
   assert.ok(commands.every(call => !call.args.includes('down') && !call.args.includes('-v')));
 });
 
+test('external-local mode runs prepare and tests without invoking Docker, Compose or mongo-init', async () => {
+  const f = fixture({ env: { MONGODB_URI: 'mongodb://remote.invalid/spacare_live' } });
+  assert.equal(await runIntegration({ ...f.options, mode: 'external-local' }), 0);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[0].prepare, true);
+  assert.equal(f.calls[0].env.MONGODB_URI, 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true');
+  assert.equal(f.calls[1].command, process.execPath);
+  assert.equal(f.calls[1].options.env.MONGODB_URI, 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true');
+  assert.equal(f.calls.some(call => call.command === 'docker' || call.args?.[0] === 'compose'), false);
+});
+
+test('external-local target rejects any host, port, database or replica-set mismatch', () => {
+  const invalidUris = [
+    'mongodb://127.1:27019/spacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://127.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://0177.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://localhost:27019/spacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://[::1]:27019/spacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://127.0.0.1:27018/spacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://127.0.0.1:27019/spacare_live?replicaSet=rs0&directConnection=true',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=other&directConnection=true',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=false',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0',
+    'mongodb://127.0.0.1:27019/spacare_test?directConnection=true&replicaSet=rs0',
+    'mongodb://user:pass@127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true#fragment',
+    'mongodb://127.0.0.1:27019/%73pacare_test?replicaSet=rs0&directConnection=true',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&replicaSet=rs0&directConnection=true',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true&retryWrites=true',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true ',
+    'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=truex',
+  ];
+  for (const uri of invalidUris) assert.throws(() => assertExternalLocalUri(uri), /EXTERNAL_LOCAL_URI/);
+  assert.equal(assertExternalLocalUri('mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true'), 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true');
+});
+
+test('external-local runtime compares canonical URI before parsing and environment guard', async () => {
+  const events = [];
+  const f = fixture();
+  assert.equal(await runIntegration({
+    ...f.options,
+    mode: 'external-local',
+    trace: event => events.push(event),
+  }), 0);
+  assert.deepEqual(events, ['uri-exact-comparison','uri-exact-match','uri-parse','environment-guard','prepare','test-process']);
+  assert.equal(f.calls[0].env.MONGODB_URI, 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true');
+});
+
+test('external-local observer failures cannot interrupt guards or later runner steps', async () => {
+  const events = [];
+  const f = fixture();
+  assert.equal(await runIntegration({
+    ...f.options,
+    mode: 'external-local',
+    trace: (...args) => { events.push(args); throw new Error('observer failure'); },
+  }), 0);
+  assert.deepEqual(events.map(args => args[0]), ['uri-exact-comparison','uri-exact-match','uri-parse','environment-guard','prepare','test-process']);
+  assert.ok(events.every(args => args.length === 1 && typeof args[0] === 'string'));
+  assert.equal(f.calls.length, 2);
+});
+
+test('external-local rejected observer promises cannot interrupt runner steps', async () => {
+  const events = [];
+  const f = fixture();
+  assert.equal(await runIntegration({
+    ...f.options,
+    mode: 'external-local',
+    trace: async event => { events.push(event); throw new Error('observer rejection'); },
+  }), 0);
+  assert.deepEqual(events, ['uri-exact-comparison','uri-exact-match','uri-parse','environment-guard','prepare','test-process']);
+  assert.equal(f.calls.length, 2);
+});
+
+test('external-local observer failure does not bypass or replace hosted safety guard', async () => {
+  const events = [];
+  const f = fixture({ env: { CI: 'true' } });
+  await assert.rejects(runIntegration({
+    ...f.options,
+    mode: 'external-local',
+    trace: event => { events.push(event); throw new Error('observer failure'); },
+  }), /CI/);
+  assert.deepEqual(events, ['uri-exact-comparison','uri-exact-match','uri-parse','environment-guard']);
+  assert.equal(f.calls.length, 0);
+});
+
+test('external-local observer failure at preflight does not replace preflight error', async () => {
+  const events = [];
+  const f = fixture({ prepareError: 'BLOCKED [MONGO_NOT_READY]' });
+  await assert.rejects(runIntegration({
+    ...f.options,
+    mode: 'external-local',
+    trace: event => { events.push(event); if (event === 'prepare') throw new Error('observer failure'); },
+  }), /MONGO_NOT_READY/);
+  assert.deepEqual(events, ['uri-exact-comparison','uri-exact-match','uri-parse','environment-guard','prepare']);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].prepare, true);
+});
+
+test('external-local observer failure preserves original runner error', async () => {
+  async function failingRun(trace) {
+    const f = fixture();
+    f.options.run = async command => {
+      if (command === process.execPath) throw new Error('original mocked process failure');
+      return { code: 0, output: '' };
+    };
+    return runIntegration({ ...f.options, mode: 'external-local', trace });
+  }
+  let withoutObserver;
+  let withThrowingObserver;
+  await assert.rejects(failingRun(), error => { withoutObserver = error; return true; });
+  await assert.rejects(failingRun(() => { throw new Error('observer failure'); }), error => { withThrowingObserver = error; return true; });
+  assert.equal(withThrowingObserver.message, withoutObserver.message);
+  assert.match(withThrowingObserver.message, /FAILED \[INTEGRATION_PROCESS\].*không khởi chạy được tiến trình test/);
+});
+
+test('external-local invalid URI stops after exact comparison without parse, guard or managed fallback', async () => {
+  const events = [];
+  const f = fixture();
+  await assert.rejects(runIntegration({
+    ...f.options,
+    mode: 'external-local',
+    externalLocalUri: 'mongodb://127.1:27019/spacare_test?replicaSet=rs0&directConnection=true',
+    trace: event => { events.push(event); throw new Error('observer failure'); },
+  }), /EXTERNAL_LOCAL_URI/);
+  assert.deepEqual(events, ['uri-exact-comparison']);
+  assert.equal(f.calls.length, 0);
+});
+
+test('external-local hosted and CI guards run after exact comparison', async () => {
+  for (const env of [{ CI: 'true' }, { VERCEL: '1' }, { VERCEL_ENV: 'production' }]) {
+    const events = [];
+    const f = fixture({ env });
+    await assert.rejects(runIntegration({ ...f.options, mode: 'external-local', trace: event => events.push(event) }));
+    assert.deepEqual(events, ['uri-exact-comparison','uri-exact-match','uri-parse','environment-guard']);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test('managed runtime preserves environment guard and Docker command order', async () => {
+  const events = [];
+  const f = fixture();
+  assert.equal(await runIntegration({ ...f.options, trace: event => { events.push(event); throw new Error('observer failure'); } }), 0);
+  assert.deepEqual(events, ['environment-guard','managed-docker','prepare','test-process']);
+  const commands = f.calls.filter(call => call.command);
+  assert.deepEqual(commands.slice(0, 4).map(call => call.args.slice(0, 2)), [['--version'],['context','inspect'],['info','--format'],['compose','version']]);
+  assert.ok(commands[5].args.includes('--wait'));
+  assert.deepEqual(commands[6].args.slice(-4), ['run','--rm','--no-deps','mongo-init']);
+});
+
+test('external-local preflight failure stops without managed fallback or reading env files', async () => {
+  const f = fixture({ env: { MONGODB_URI: 'mongodb://remote.invalid/spacare_live' }, prepareError: 'BLOCKED [MONGO_NOT_READY]' });
+  await assert.rejects(runIntegration({ ...f.options, mode: 'external-local' }), /MONGO_NOT_READY/);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].prepare, true);
+  assert.equal(f.calls[0].env.MONGODB_URI, 'mongodb://127.0.0.1:27019/spacare_test?replicaSet=rs0&directConnection=true');
+  assert.equal(f.calls.some(call => call.command), false);
+  const entry = readFileSync(new URL('../scripts/test-integration.ts', import.meta.url), 'utf8');
+  const runner = readFileSync(new URL('../scripts/integration-runner.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(`${entry}\n${runner}`, /--env-file|dotenv(?:\/config)?/);
+});
+
+test('integration mode parsing is explicit and preserves managed as the default', () => {
+  assert.equal(parseIntegrationMode([]), 'managed');
+  assert.equal(parseIntegrationMode(['--mode=managed']), 'managed');
+  assert.equal(parseIntegrationMode(['--mode=external-local']), 'external-local');
+  assert.throws(() => parseIntegrationMode(['--mode=unknown']), /INTEGRATION_MODE/);
+  assert.throws(() => parseIntegrationMode(['--mode=external-local', '--something-else']), /INTEGRATION_MODE/);
+});
+
 test('integration runner fails closed at each Docker stage without preparing or running tests', async () => {
   for (const [stage, code] of ['DOCKER_CLI','DOCKER_CONTEXT','DOCKER_DAEMON','DOCKER_COMPOSE','COMPOSE_CONFIG','MONGO_START','RS_INIT'].entries()) {
     const f = fixture({failAt: stage + 1});
@@ -72,6 +241,11 @@ test('integration runner rejects remote Docker contexts and hosted environments 
   assert.ok(override.calls[1].args.includes('remote'));
   for (const env of [{CI:'true'},{VERCEL_ENV:'production'}]) {
     const f = fixture({env}); await assert.rejects(runIntegration(f.options)); assert.equal(f.calls.length,0);
+  }
+  for (const env of [{CI:'true'},{VERCEL:'1'},{VERCEL_ENV:'production'}]) {
+    const f = fixture({env});
+    await assert.rejects(runIntegration({ ...f.options, mode: 'external-local' }));
+    assert.equal(f.calls.length, 0);
   }
 });
 

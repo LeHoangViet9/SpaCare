@@ -52,6 +52,7 @@ export function packageStartOnPurchase(p: Plan, category: string | undefined, to
 }
 
 // Imported rights have unknown original quota; numbering starts at transfer, not the original purchase.
-export function nextSessionNumber(p: Plan) {
-  return timedPackage(p) || p.openingBalance ? (p.usedSessions || 0) + 1 : (p.totalSessions || 0) - (p.remaining || 0) + 1;
+export function nextSessionNumber(p: Plan, recordedUses?: number) {
+  return Number.isSafeInteger(recordedUses) ? Math.max(recordedUses!,p.usedSessions||0)+1
+    : timedPackage(p) || p.openingBalance ? (p.usedSessions || 0) + 1 : (p.totalSessions || 0) - (p.remaining || 0) + 1;
 }

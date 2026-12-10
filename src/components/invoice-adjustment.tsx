@@ -46,6 +46,7 @@ function InvoiceAdjustmentForm({invoice,mode,onClose,onChanged}:DialogProps){
   const originalReceipts:Row[]=invoice.payments||[];
   const [editedReceipts,setEditedReceipts]=useState<Row[]>(()=>originalReceipts.map(row=>({...row})));
   const [mistakenPaymentIds,setMistakenPaymentIds]=useState<string[]>([]);
+  const [returnUseIds,setReturnUseIds]=useState<string[]>([]),[unperformedConfirmed,setUnperformedConfirmed]=useState(false);
   const mistakenTotal=originalReceipts.filter(row=>mistakenPaymentIds.includes(String(row._id))).reduce((sum,row)=>sum+row.amount,0);
   const [issuedOn,setIssuedOn]=useState(invoice.createdAt?new Date(invoice.createdAt).toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}):'');
   const [stockHandling,setStock]=useState(''),[entitlementHandling,setEntitlement]=useState(''),[giftHandling,setGift]=useState('');
@@ -66,6 +67,7 @@ function InvoiceAdjustmentForm({invoice,mode,onClose,onChanged}:DialogProps){
       ...(!voiding&&content?{content:invoiceContentPatch(invoice.editContext.client,content)}:{}),
       ...(!voiding&&receiptCorrections.length?{paid:revisedPaid,receiptCorrections}:{}),
       ...(voiding&&mistakenPaymentIds.length?{mistakenPaymentIds}:{}),
+      ...(voiding&&returnUseIds.length?{returnUseIds,unperformedConfirmed}:{}),
       ...(!alreadyCancelled&&context.stock&&stockHandling?{stockHandling}:{}),...(!alreadyCancelled&&context.packages&&entitlementHandling?{entitlementHandling}:{}),...(!alreadyCancelled&&context.gifts&&giftHandling?{giftHandling}:{})};
     try{
       if(preview){await request('applyInvoiceAdjustment',{...data,confirmed:true,...(mistakenPaymentIds.length?{mistakenReceiptsConfirmed:true}:{}),expectedPreview:preview.previewToken});onChanged();}
@@ -83,6 +85,7 @@ function InvoiceAdjustmentForm({invoice,mode,onClose,onChanged}:DialogProps){
         {!voiding&&!content&&<div className="invoice-adjustment-original-description" aria-label="Nội dung hóa đơn gốc"><strong>Nội dung gốc</strong><p>{invoice.description}</p></div>}
         <fieldset disabled={busy||!!preview}>
           {voiding&&originalReceipts.length>0&&<section aria-label="Khoản thu nhập nhầm cần đảo" className="invoice-receipt-fields"><h3>Chọn khoản thu nhập nhầm</h3>{originalReceipts.map((row,index)=><label key={String(row._id)}><input type="checkbox" checked={mistakenPaymentIds.includes(String(row._id))} onChange={e=>setMistakenPaymentIds(ids=>e.target.checked?[...ids,String(row._id)]:ids.filter(id=>id!==String(row._id)))}/>Khoản thu {index+1} · {row.method==='CASH'?'Tiền mặt':row.method==='BANK_TRANSFER'?'Chuyển khoản':'Chưa rõ phương thức'} · {money(row.amount)} · {receiptDayLabel(row.day)}</label>)}<p>Sẽ đảo khoản nhập nhầm: <strong>{money(mistakenTotal)}</strong></p></section>}
+          {voiding&&!alreadyCancelled&&(invoice.returnUseCandidates||[]).length>0&&<section aria-label="Hoàn bù lượt liệu trình" className="invoice-receipt-fields"><h3>Lượt liệu trình đã ghi nhận</h3><p>Chỉ chọn lượt có hóa đơn SESSION đã vô hiệu hóa, không có bằng chứng thực hiện, khoản tiền hoặc ledger hoa hồng liên quan. Lượt thiếu dữ liệu hoặc chưa đủ căn cứ sẽ nêu lý do và bị khóa.</p>{invoice.returnUseCandidates.map((row:Row)=><label key={row.id}><input type="checkbox" disabled={!row.eligible} checked={returnUseIds.includes(row.id)} onChange={e=>setReturnUseIds(ids=>e.target.checked?[...ids,row.id]:ids.filter(id=>id!==row.id))}/>{row.packageName||'Liệu trình'} · Buổi {row.sessionNumber||'chưa xác định'} · {row.eligible?'Có thể yêu cầu hoàn bù':row.blockedReason}</label>)}{returnUseIds.length>0&&<label><input type="checkbox" required checked={unperformedConfirmed} onChange={e=>setUnperformedConfirmed(e.target.checked)}/>Tôi xác nhận khách chưa thực hiện dịch vụ này</label>}{returnUseIds.length>0&&<small>Lý do hoàn buổi bắt buộc nhập tại ô Lý do bên dưới.</small>}</section>}
           {!voiding&&<>
             {content&&<InvoiceContentFields context={invoice.editContext} value={content} onChange={updateContent} invoice={invoice} disabled={busy||!!preview}/>}
             {!correctionOnly&&<div className="invoice-adjustment-fields">
@@ -98,12 +101,12 @@ function InvoiceAdjustmentForm({invoice,mode,onClose,onChanged}:DialogProps){
         </fieldset>
         {preview&&<section aria-label="Đối chiếu điều chỉnh hóa đơn"><h3>{voiding?'Kiểm tra trước khi vô hiệu hóa':'Đối chiếu trước khi lưu'}</h3>
           {voiding&&preview.reconciliation.mistakenReceipts&&<section aria-label="Xác nhận đảo khoản thu nhập nhầm"><p>Đảo khoản nhập nhầm: <strong>{money(preview.reconciliation.mistakenReceipts.total)}</strong></p><ul>{preview.reconciliation.mistakenReceipts.rows.map((row:Row)=><li key={row.paymentId}>{money(row.amount)} · {receiptDayLabel(row.originalDay)} · {row.method==='CASH'?'Tiền mặt':'Chuyển khoản'}</li>)}</ul><p>Xác nhận lưu đồng nghĩa các khoản được chọn là nhập nhầm, không phải tiền đã nhận thật. Giữ dòng gốc và liên kết bút toán đảo.</p></section>}
-          {voiding?<p>Công nợ sau vô hiệu hóa: <strong>{money(0)}</strong>. Hóa đơn gốc và các buổi đã làm vẫn được giữ lại.</p>:<table><thead><tr><th>Thông tin</th><th>Trước</th><th>Sau</th></tr></thead><tbody>
+          {voiding?<><p>Công nợ sau vô hiệu hóa: <strong>{money(0)}</strong>. Hóa đơn gốc và các lượt sử dụng gốc vẫn được giữ lại.</p>{preview.reconciliation.returnedTreatmentUses?.length>0&&<section aria-label="Đối chiếu số buổi hoàn bù"><h4>Buổi hoàn bù theo xác nhận OWNER</h4>{preview.reconciliation.returnedTreatmentUses.map((row:Row)=><p key={row.treatmentId}>{row.packageName||'Liệu trình'} · {row.treatmentUseIds.length} lượt được hoàn. Số dùng hiệu lực: {row.before.effectiveUses} → {row.after.effectiveUses}; còn lại/đã dùng: {row.before.remaining??row.before.usedSessions} → {row.after.remaining??row.after.usedSessions}.</p>)}</section>}</>:<table><thead><tr><th>Thông tin</th><th>Trước</th><th>Sau</th></tr></thead><tbody>
             <tr><th>Ngày hóa đơn</th><td>{day(preview.before.createdAt)}</td><td>{day(preview.after.createdAt)}</td></tr>
             {['total','paid'].map(key=><tr key={key}><th>{key==='total'?'Tổng hóa đơn':'Đã thanh toán'}</th><td>{money(preview.before[key])}</td><td>{money(preview.after[key])}</td></tr>)}
             <tr><th>Còn nợ</th><td>{money(preview.before.total-preview.before.paid)}</td><td>{money(preview.after.total-preview.after.paid)}</td></tr>
           </tbody></table>}
-          {!voiding&&preview.reconciliation.content&&<InvoiceContentComparison showCustomer={false} before={preview.reconciliation.content.displayBefore} after={preview.reconciliation.content.displayAfter}/>}
+          {!voiding&&preview.reconciliation.content&&<InvoiceContentComparison before={preview.reconciliation.content.displayBefore} after={preview.reconciliation.content.displayAfter}/>}
           {!voiding&&preview.reconciliation.content?.serviceCorrections&&<InvoiceTechnicianChanges corrections={preview.reconciliation.content.serviceCorrections}/>}
           {!voiding&&preview.noChanges&&<p role="status">Không có thay đổi.</p>}
           {!voiding&&preview.reconciliation.content?.totalAdjustment!==0&&preview.reconciliation.content&&<p>Chênh lệch tổng so với các dòng: {money(preview.reconciliation.content.totalAdjustment)}.</p>}
