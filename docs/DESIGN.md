@@ -1,5 +1,13 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Giao diện CORRECT/VOID và hoàn buổi theo xác nhận OWNER — 08/12/2026
+
+Giữ InvoiceAdjustmentDialog hiện tại. CORRECT hiển thị khách và các dòng trước/sau; đổi khách chỉ mở khi backend cung cấp nguồn trong cùng spa và không có phụ thuộc cần đối soát. VOID có danh sách từng TreatmentUse: lượt có chữ ký/bằng chứng/lịch COMPLETED bị khóa, lượt còn lại OWNER có thể chọn. Chọn lượt yêu cầu checkbox “Tôi xác nhận khách chưa thực hiện dịch vụ này” và lý do. Preview hiển thị số dùng hiệu lực và remaining/usedSessions trước/sau. Khi counter lệch/thiếu nền, hiển thị lỗi backend có số counter, lịch sử hiệu lực hoặc trường nền thiếu để OWNER đối soát.
+
+J1 — theo OWNER: do `recordUse` luôn tạo TreatmentUse cùng evidence ghi nhận thực hiện và chưa có evidence source cho lượt bị ghi nhầm, toàn bộ candidate TreatmentUse hiện bị khóa để restoration. Appointment chỉ đủ bằng chứng liên kết khi khớp spa/treatment/customer/service và có trạng thái CANCELLED cùng lý do/Audit khớp; điều này không ghi đè evidence thực hiện của TreatmentUse.
+
+Lịch sử chi tiết hóa đơn, lịch sử dùng gói và hồ sơ khách giữ dòng TreatmentUse gốc, kèm giao dịch hoàn bù, OWNER/lý do/thời gian và trạng thái đã hoàn; mọi số dư/tiến độ vận hành tính lượt gốc trừ adjustment hợp lệ. Không thiết kế lại module khác.
+
 ## Origin Preview — 01/12/2026
 
 PROPOSED kỹ thuật: `request-origin.ts` tách allowlist thuần khỏi `auth.ts`; nguồn tin cậy là cấu hình server `APP_ORIGIN` và riêng Vercel Preview thêm `VERCEL_URL`/`VERCEL_BRANCH_URL` chính xác. Không suy từ request URL/header hoặc chấp nhận wildcard. Cấu hình sai bị bỏ qua, nguồn thiếu/null bị chặn. Không đổi schema, session, cookie hay xác thực mật khẩu. Kiểm thử thuần và handler login thật bao phủ domain deployment, nguồn ngoài/giả Host/Referer và Production.

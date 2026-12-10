@@ -1,5 +1,11 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Giai đoạn C: CORRECT/VOID hóa đơn và hoàn bù lượt — 08/12/2026
+
+CONFIRMED theo quyết định OWNER: triển khai OWNER-only CORRECT/VOID với preview đầy đủ, audit before/after, transaction/idempotency, compensating ledgers và không xóa lịch sử gốc. Hoàn buổi chỉ khi OWNER xác nhận khách chưa thực hiện, counter/quota chứng minh khớp lịch sử hiệu lực; fail-closed khi dữ liệu thiếu/lệch, chữ ký/bằng chứng hoặc lịch COMPLETED. Điều kiện và thiết kế dữ liệu/API chi tiết tại BUSINESS_RULES, DATA_MODEL, API và DESIGN.
+
+J1 — theo OWNER: luồng hiện tại tạo TreatmentUse sau khi xác nhận đã thực hiện và luôn lưu dấu thời gian/snapshot thực hiện. Không có bằng chứng nguồn được xác nhận để phân biệt lượt chưa thực hiện; vì vậy không cho restoration qua các TreatmentUse hiện có. Yêu cầu đối soát riêng; không tự sửa TreatmentUse hoặc counter.
+
 ## Hóa đơn nhập trễ và lương dự kiến — 01/12/2026
 
 CONFIRMED theo yêu cầu mới nhất: ngày nghiệp vụ hóa đơn quyết định tháng doanh thu và hoa hồng gắn hóa đơn; nhập/thu ngày 01/12 cho hóa đơn 01/11 vẫn tính vào tháng 11 khi kỳ chưa chốt. Dòng tiền giữ ngày thực thu; không chuyển Payment/CashEntry, tồn kho hoặc lịch sử thực hiện chỉ để chuyển kỳ. DRAFT tự tính lại trong transaction khi tạo/sửa/thay thế/vô hiệu hóa, chuyển ngày phải cập nhật cả kỳ cũ/mới và đúng người hưởng. GET hiển thị dự kiến mới kể cả chưa lập payroll, không cần bấm cập nhật để làm mới; APPROVED/PAID bất biến. Yêu cầu này thay mô tả cũ dùng thời điểm ghi ledger/thực hiện làm kỳ hoa hồng hóa đơn và giữ ledger nguyên kỳ khi sửa ngày. Không thay quỹ sản phẩm 5%, phân bổ tỷ trọng/làm tròn hoặc quy tắc hai KTV. Chi tiết và giới hạn tại [INVOICE_BUSINESS_DATE.md](INVOICE_BUSINESS_DATE.md).

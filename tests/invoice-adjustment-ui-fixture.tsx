@@ -32,7 +32,7 @@ for(const flag of ['stock','packages','gifts']){
 }
 const missing=renderDialog('CORRECT');assert.ok(missing.includes('Đang tải nội dung và kỹ thuật viên'));assert.ok(!missing.includes('Tổng tiền sau sửa'));assert.ok(!missing.includes('Xem trước thay đổi'));
 const editContext={client:{customerId:'b'.repeat(24),description:invoice.description,dueDate:null,promotion:'',consultantId:null,participantIds:[],serviceItems:[],productItems:[],packageItems:[]},
- source:{serviceItems:[],productItems:[],packageItems:[],treatmentSessions:[]},catalogs:{staff:[],services:[],products:[],packageTemplates:[]},locks:{services:[],packages:[]},references:{gifts:[],giftCards:[]}};
+ source:{serviceItems:[],productItems:[],packageItems:[],treatmentSessions:[]},catalogs:{staff:[],services:[],products:[],packageTemplates:[],customers:[]},locks:{services:[],packages:[]},references:{gifts:[],giftCards:[]}};
 const correction=renderToStaticMarkup(createElement(InvoiceAdjustmentDialog,{invoice:{...invoice,editContext},mode:'CORRECT',onChanged(){},onClose(){}}));
 assert.ok(correction.includes('Ngày hóa đơn'));assert.ok(correction.includes('type="date"'));assert.ok(correction.includes('Tổng tiền sau sửa'));assert.ok(correction.includes('Hóa đơn đã trả đủ'));assert.ok(correction.includes('Xem trước thay đổi'));assert.ok(correction.includes('invoice-adjustment-scroll'));assert.ok(correction.includes('invoice-adjustment-actions'));
 const handling=renderToStaticMarkup(createElement(InvoiceHandlingMenu,{invoice,treatment:null,reasons:{edit:'',date:'',cancel:'',replace:'Chưa đủ đối soát hoa hồng',void:''},onEdit(){},onVoid(){},onReplaced(){}}));

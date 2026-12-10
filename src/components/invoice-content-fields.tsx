@@ -7,7 +7,7 @@ import {formatCurrency as money} from '@/lib/currency';
 type Row=Record<string,any>;
 export function invoiceContentPatch(original:Row,edited:Row){
   const kinds=invoiceContentKinds(original);
-  return Object.fromEntries(Object.entries(edited).filter(([key,value])=>key!=='customerId'&&
+  return Object.fromEntries(Object.entries(edited).filter(([key,value])=>
     (!['serviceItems','productItems','packageItems'].includes(key)||kinds.includes(key as typeof kinds[number]))&&
     (key!=='participantIds'||kinds.includes('packageItems'))&&!contentEqual(original[key],value)));
 }
@@ -32,6 +32,7 @@ export default function InvoiceContentFields({context,value,onChange,disabled,in
   return <section className="invoice-content-fields" aria-label="Nội dung hóa đơn sau sửa">
     {!!context.unpricedPackages?.length&&<p role="status">Gói cũ thiếu giá từng dòng: {context.unpricedPackages.map((p:Row)=>p.name).join(', ')}. Cần đối soát nguồn trước khi sửa dòng.</p>}
     <label>Nội dung<input required maxLength={500} value={value.description} disabled={disabled||!!locks.metadata} onChange={e=>set({description:e.target.value})}/></label>
+    <label>Khách hàng<select aria-label="Khách hàng hóa đơn" required value={value.customerId} disabled={disabled||!!locks.customer} onChange={e=>set({customerId:e.target.value})}><option value="">Chọn khách hàng</option>{catalogs.customers.map((customer:Row)=><option key={customer._id} value={customer._id}>{customer.name}{customer.phone?' · '+customer.phone:''}</option>)}</select>{locks.customer&&<small>{locks.customer}</small>}</label>
     <div className="invoice-adjustment-fields">
       <label>Hạn thanh toán<input type="date" value={value.dueDate||''} disabled={disabled||!!locks.metadata} onChange={e=>set({dueDate:e.target.value||null})}/></label>
       {!!context.client.consultantId&&<label>Người tư vấn khách hàng<select aria-label="Người tư vấn khách hàng" value={value.consultantId||''} disabled={disabled||!!locks.consultant} onChange={e=>set({consultantId:e.target.value||null})}><option value="">Chưa chọn</option>{catalogs.staff.filter((p:Row)=>p.active||p._id===value.consultantId).map((p:Row)=><option key={p._id} value={p._id}>{p.name}</option>)}</select>{locks.consultant&&<small>{locks.consultant}</small>}</label>}

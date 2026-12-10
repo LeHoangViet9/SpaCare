@@ -7,7 +7,7 @@ import mongoose, {type ClientSession} from 'mongoose';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import type {Actor} from './auth';
-import {Allocation, Audit, CashCard, CashCardUse, CashEntry, Commission, Customer, Day, Deposit, Invoice, InvoiceAdjustment, InvoiceLineCommission, Payment, Payroll, Product, SaleCommission, Service, SharedSaleCommission, StockMovement, Treatment, User} from './models';
+import {Allocation, Appointment, Audit, CashCard, CashCardUse, CashEntry, Commission, Customer, Day, Deposit, Invoice, InvoiceAdjustment, InvoiceLineCommission, Payment, Payroll, Product, SaleCommission, Service, SharedSaleCommission, StockMovement, Treatment, TreatmentUse, TreatmentUseAdjustment, User} from './models';
 import {adjustmentBalance, invoiceAdjustmentInput, invoiceAdjustmentRefundInput} from './invoice-adjustment-rules';
 import {dayBounds, ensure, invoiceState, paymentEvidence, spaDay} from './rules';
 import {stockBalance} from './product-rules';
@@ -16,6 +16,7 @@ import {sharedCommissionDeltas} from './sale-commission';
 import {prepareInvoiceContent,applyInvoiceContent} from './invoice-content';
 import {contentEqual} from './invoice-content-rules';
 import {prepareMistakenReceipts,applyMistakenReceipts} from './invoice-void-receipts';
+import {checkTreatmentUseReturnEligibility,normalizeAdjustmentSnapshot,verifiedTreatmentUseCount} from './treatment-use-adjustment-rules';
 
 type Input=z.infer<typeof invoiceAdjustmentInput>;
 const copy=(row:any)=>row.toObject();
@@ -53,6 +54,55 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   ensure(family.every(row=>String(row.customerId)===String(invoice.customerId)),'Chứng từ quà không cùng khách.',409);
   const plans=await Treatment.find({...scope,invoiceId:{$in:ids}}).session(session);
   ensure(plans.every(p=>String(p.customerId)===String(invoice.customerId)),'Gói không cùng khách.',409);
+  const treatmentUseAdjustments:any[]=[];
+  const returnUseEvidence:any[]=[];
+  if(d.returnUseIds?.length){
+    ensure(d.mode==='VOID'&&!wasCancelled&&d.unperformedConfirmed===true,'Chỉ OWNER được xác nhận chưa thực hiện khi vô hiệu hóa hóa đơn lần đầu.',409);
+    const packagePlans=plans.filter(plan=>String(plan.invoiceId)===String(invoice._id));
+    const planIds=packagePlans.map(plan=>plan._id);
+    const uses=await TreatmentUse.find({...scope,treatmentId:{$in:planIds}}).select('_id spaId customerId treatmentId sessionNumber method evidenceReference signatureDigest signature appointmentId confirmationUseId checkoutInvoiceId performedAt performedBy snapshot').sort({_id:1}).session(session).lean();
+    const adjustmentRows=await TreatmentUseAdjustment.find({...scope,treatmentId:{$in:planIds}}).session(session).lean();
+    const selected=await TreatmentUse.find({...scope,_id:{$in:d.returnUseIds}}).select('_id spaId customerId treatmentId sessionNumber method evidenceReference signatureDigest signature appointmentId confirmationUseId checkoutInvoiceId performedAt performedBy snapshot').session(session).lean();
+    ensure(selected.length===d.returnUseIds.length,'Một hoặc nhiều lượt sử dụng không tồn tại trong spa này; tải lại và đối soát.',409);
+    const useById=new Map(uses.map(use=>[String(use._id),use]));
+    const planById=new Map(packagePlans.map(plan=>[String(plan._id),plan]));
+    for(const use of selected){
+      const plan=planById.get(String(use.treatmentId));
+      ensure(plan&&useById.has(String(use._id)),'Lượt sử dụng không thuộc gói bán trên hóa đơn này.',409);
+      ensure(!adjustmentRows.some(row=>String(row.treatmentUseId)===String(use._id)),'Lượt sử dụng này đã được hoàn buổi trước đó.',409);
+      ensure(use.method==='STAFF_RECORDED'&&!use.signatureDigest&&!use.evidenceReference,
+        'Lượt có chữ ký hoặc bằng chứng dịch vụ; không thể hoàn theo quy trình thông thường.',409);
+      const invoiceEvidence=await checkTreatmentUseReturnEligibility(actor.spaId,use,session);
+      ensure(false,invoiceEvidence.blockedReason,409);
+      if(use.confirmationUseId){
+        const confirmation=await TreatmentUse.findOne({...scope,_id:use.confirmationUseId}).select('signatureDigest method').session(session).lean();
+        ensure(confirmation&&confirmation.method==='STAFF_RECORDED'&&!confirmation.signatureDigest,
+          'Lượt xác nhận dùng chung có chữ ký hoặc thiếu dữ liệu; cần đối soát riêng.',409);
+      }
+    }
+    for(const plan of packagePlans){
+      const selectedForPlan=selected.filter(use=>String(use.treatmentId)===String(plan._id));
+      if(!selectedForPlan.length)continue;
+      ensure(['ACTIVE','COMPLETED','PAUSED'].includes(plan.status),'Trạng thái liệu trình không đủ căn cứ hoàn buổi; OWNER cần đối soát riêng.',409);
+      const planUses=uses.filter(use=>String(use.treatmentId)===String(plan._id));
+      const planAdjustments=adjustmentRows.filter(row=>String(row.treatmentId)===String(plan._id));
+      const effectiveBefore=verifiedTreatmentUseCount(plan,planUses,planAdjustments);
+      ensure(selectedForPlan.length<=effectiveBefore,'Số lượt chọn hoàn vượt số lượt sử dụng hiệu lực.',409);
+      const beforeCounters=normalizeAdjustmentSnapshot({remaining:plan.remaining,usedSessions:plan.usedSessions,status:plan.status,effectiveUses:effectiveBefore});
+      const afterCounters=normalizeAdjustmentSnapshot({remaining:plan.packageType==='SESSIONS'?plan.remaining!+selectedForPlan.length:plan.remaining,
+        usedSessions:plan.usedSessions===undefined?undefined:plan.usedSessions-selectedForPlan.length,
+        status:plan.status==='COMPLETED'?'ACTIVE':plan.status,effectiveUses:effectiveBefore-selectedForPlan.length});
+      if(plan.packageType==='TIME'){
+        ensure(Number.isSafeInteger(afterCounters.usedSessions)&&afterCounters.usedSessions!>=0,
+          'Counter TIME sau điều chỉnh không hợp lệ; OWNER cần đối soát riêng.',409);
+      }else ensure(afterCounters.remaining!<=plan.totalSessions!,'Hoàn buổi sẽ vượt quota ban đầu; OWNER cần đối soát riêng.',409);
+      treatmentUseAdjustments.push(...selectedForPlan.map(use=>({treatmentUseId:use._id,treatmentId:plan._id,packageName:plan.name,
+        before:beforeCounters,after:afterCounters})));
+      plan.remaining=afterCounters.remaining;
+      if(afterCounters.usedSessions!==undefined)plan.usedSessions=afterCounters.usedSessions;
+      plan.status=afterCounters.status;
+    }
+  }
   const giftCards=await CashCard.find({...scope,sourceInvoiceId:invoice._id}).session(session);
   ensure(giftCards.every(c=>String(c.customerId)===String(invoice.customerId)),'Thẻ tặng không cùng khách.',409);
   const allocations=await Allocation.find({...scope,invoiceId:invoice._id,reversed:false}).sort({_id:1}).session(session);
@@ -235,6 +285,10 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     commissionMonths[String(change.staffId)]=month;
   }
   const {context:contentContext,serviceCommissionChanges:_,...contentReview}=content||{};
+  const returnedTreatmentUseGroups=[...new Map(treatmentUseAdjustments.map(row=>[String(row.treatmentId),{
+    treatmentId:String(row.treatmentId),packageName:row.packageName,treatmentUseIds:treatmentUseAdjustments.filter(item=>String(item.treatmentId)===String(row.treatmentId)).map(item=>String(item.treatmentUseId)),
+    before:row.before,after:row.after,
+  }])).values()];
   const reconciliation={
     ...(content?{content:{...contentReview,dependencyToken:createHash('sha256').update(JSON.stringify(contentContext)).digest('hex')}}:{}),
     cashImpact:{incoming:0,outgoing:0,directReceived:sum(payments,'amount')+receiptDelta-(mistaken?.total||0)},
@@ -244,12 +298,14 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
     deposits:deposits.map(copy),cards:cards.map(copy),plans:plans.map(copy),gifts:gifts.map(copy),giftCards:giftCards.map(copy),
     movements:invoiceMovements.map(copy),products:products.map(copy),ledgers:ledgers.map(({kind,row})=>({kind,...copy(row)})),giftFunding,
     balance:balance!,commissionChanges,commissionMonths,commissionPeriods,
+    returnedTreatmentUses:returnedTreatmentUseGroups,
+    returnUseEvidence,
     stockHandling:d.stockHandling,entitlementHandling:d.entitlementHandling,giftHandling:d.giftHandling,
   };
   const after={...before,...(content?.patch||{}),total:newTotal,paid:balance!.paid,adjustmentCredit:balance!.credit,
     status:d.mode==='VOID'?'CANCELLED':invoiceState(newTotal,balance!.paid),...(correctedDate?{createdAt:correctedDate.toISOString(),recordedAt:invoice.recordedAt||invoice.createdAt}:{})};
   const previewToken=createHash('sha256').update(JSON.stringify({before,after,reconciliation})).digest('hex');
-  const changedFields=[...(content?.changedFields||[]),...(dateChanged?['createdAt']:[]),...(commissionPeriods.length?['commissionPeriod']:[]),...(newTotal!==invoice.total?['total']:[]),...(balance!.paid!==invoice.paid?['paid']:[]),...(balance!.credit!==(invoice.adjustmentCredit||0)?['adjustmentCredit']:[]),...(receiptChanges.length?['receipts']:[]),...(mistaken?['reversedReceipts']:[])];
+  const changedFields=[...(content?.changedFields||[]),...(dateChanged?['createdAt']:[]),...(commissionPeriods.length?['commissionPeriod']:[]),...(newTotal!==invoice.total?['total']:[]),...(balance!.paid!==invoice.paid?['paid']:[]),...(balance!.credit!==(invoice.adjustmentCredit||0)?['adjustmentCredit']:[]),...(receiptChanges.length?['receipts']:[]),...(mistaken?['reversedReceipts']:[]),...(treatmentUseAdjustments.length?['treatmentUses']:[])];
   const noChanges=d.mode==='CORRECT'&&changedFields.length===0&&!balance!.depositReturn&&!balance!.cardReturn&&commissionChanges.length===0;
   const preview={before,after,reconciliation,previewToken,delta:newTotal-invoice.total,changedFields:[...new Set(changedFields)],noChanges};
   if(!commit)return preview;
@@ -258,6 +314,8 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   if(noChanges)return {id:String(invoice._id),noChanges:true,message:'Không có thay đổi.'};
   const adjustmentId=new mongoose.Types.ObjectId();
   const createdReceiptReversals=mistaken?await applyMistakenReceipts(actor,mistaken,payments,receipts,adjustmentId,d.reason,session):[];
+  if(treatmentUseAdjustments.length)await TreatmentUseAdjustment.create(treatmentUseAdjustments.map(({packageName:_,...row})=>({...scope,...row,
+    invoiceId:invoice._id,actorId:actor.id,reason:d.reason,kind:'SESSION_RESTORATION',effectiveUseDelta:-1})),{session});
   if(content)await applyInvoiceContent(actor,invoice,content,session,{reason:d.reason,adjustmentId});
   for(const day of new Set(receiptChanges.flatMap(change=>[change.before.day,change.after.day]))){
     const book=await Day.findOneAndUpdate({...scope,day,status:'OPEN'},{$inc:{revision:1}},{session,returnDocument:'after'});

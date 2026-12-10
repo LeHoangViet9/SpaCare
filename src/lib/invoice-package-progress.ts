@@ -1,4 +1,5 @@
 import { Treatment, TreatmentUse } from './models';
+import {loadTreatmentUseAdjustmentState} from './treatment-use-adjustment-rules';
 
 export type InvoicePackageProgress = {
   treatmentId: string;
@@ -21,7 +22,8 @@ export async function readInvoicePackageProgress(spaId: string, invoice: Record<
     && Number.isSafeInteger(plan.totalSessions) && plan.totalSessions! > 0));
   if (!printable.length) return [];
   const uses = await TreatmentUse.find({ spaId, treatmentId: { $in: printable.map(plan => plan._id) } })
-    .select('treatmentId checkoutInvoiceId sessionNumber snapshot').lean();
+    .select('spaId treatmentId checkoutInvoiceId sessionNumber snapshot').lean();
+  const adjustmentState=uses.length?await loadTreatmentUseAdjustmentState(spaId,printable.map(plan=>plan._id),uses):{validUseIds:new Set<string>(),invalidTreatmentIds:new Set<string>()};
   return printable.flatMap(plan => {
     const soldHere = String(plan.invoiceId) === String(invoice._id);
     const useIds = [invoice.treatmentUseId, ...(invoice.treatmentSessions || [])
@@ -30,7 +32,7 @@ export async function readInvoicePackageProgress(spaId: string, invoice: Record<
     const recorded = uses.filter(use => String(use.treatmentId) === String(plan._id));
     const relevant = recorded.filter(use => soldHere || useIds.includes(String(use._id))
       || String(use.checkoutInvoiceId) === String(invoice._id));
-    const validUses = relevant.filter(use => Number.isSafeInteger(use.sessionNumber) && use.sessionNumber! > 0)
+    const validUses = relevant.filter(use => !adjustmentState.validUseIds.has(String(use._id))&&Number.isSafeInteger(use.sessionNumber) && use.sessionNumber! > 0)
       .sort((a, b) => b.sessionNumber! - a.sessionNumber!);
     if (!soldHere && !validUses.length) return [];
     // Session rows can reference separate visits of the same package.

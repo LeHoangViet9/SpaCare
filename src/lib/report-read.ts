@@ -4,6 +4,7 @@ import { ensure } from './rules';
 import type { Actor } from './auth';
 import type { workspaceQuery } from './workspace-query';
 import { cashFlowMatch } from './cash-flow';
+import {loadTreatmentUseAdjustmentState} from './treatment-use-adjustment-rules';
 
 type Row = Record<string, any>;
 export function reportDateRange(from: string, to: string) {
@@ -15,6 +16,16 @@ export async function readReport(user: Actor, query: ReturnType<typeof workspace
   const scope = { spaId: new mongoose.Types.ObjectId(user.spaId) };
   const range = reportDateRange(query.from, query.to);
   const dated = (field: string) => ({ ...scope, ...(Object.keys(range).length ? { [field]: range } : {}) });
+  const sessionUses=await TreatmentUse.find(dated('performedAt')).select('_id spaId treatmentId staffId performedAt').lean();
+  const sessionTreatmentIds=[...new Map(sessionUses.filter(row=>row.treatmentId).map(row=>[String(row.treatmentId),row.treatmentId])).values()];
+  const sessionAdjustmentState=sessionTreatmentIds.length
+    ?await loadTreatmentUseAdjustmentState(user.spaId,sessionTreatmentIds,sessionUses)
+    :{validUseIds:new Set<string>(),invalidUseIds:new Set<string>(),invalidTreatmentIds:new Set<string>()};
+  const sessionTotals=new Map<string,number>();
+  for(const use of sessionUses)if(!sessionAdjustmentState.validUseIds.has(String(use._id))){
+    const staffId=String(use.staffId||'');sessionTotals.set(staffId,(sessionTotals.get(staffId)||0)+1);
+  }
+  const sessionCounts=[...sessionTotals].map(([_id,sessions])=>({_id,sessions}));
   const [days, methods, invoiceStats, kinds, dailyInvoices, invoiceCount, staff] = await Promise.all([
     CashEntry.aggregate([{ $match: cashFlowMatch({ ...scope, ...(query.from || query.to ? { day: { ...(query.from ? { $gte: query.from } : {}), ...(query.to ? { $lte: query.to } : {}) } } : {}) }) },
       { $group: { _id: '$day', incoming: { $sum: { $cond: [{ $eq: ['$direction', 'IN'] }, '$amount', 0] } }, outgoing: { $sum: { $cond: [{ $eq: ['$direction', 'OUT'] }, '$amount', 0] } } } }, { $sort: { _id: 1 } }]),
@@ -33,7 +44,7 @@ export async function readReport(user: Actor, query: ReturnType<typeof workspace
   if (user.role === 'OWNER') {
     const [appointments, sessions, commissions, consulting, salesCommissions] = await Promise.all([
       Appointment.aggregate([{ $match: dated('startAt') }, { $group: { _id: '$staffId', appointments: { $sum: 1 }, completed: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } }, cancelled: { $sum: { $cond: [{ $eq: ['$status', 'CANCELLED'] }, 1, 0] } } } }]),
-      TreatmentUse.aggregate([{ $match: dated('performedAt') }, { $group: { _id: '$staffId', sessions: { $sum: 1 } } }]),
+      Promise.resolve(sessionCounts),
       Commission.aggregate([{ $match: {...dated('earnedAt'),cancelledAt:{$exists:false}} },{$unionWith:{coll:InvoiceLineCommission.collection.name,pipeline:[{$match:{...dated('earnedAt'),cancelledAt:{$exists:false}}}]}}, { $group: { _id: '$staffId', commission: { $sum: '$amount' }, services: { $sum: 1 } } }]),
       Invoice.aggregate([{ $match: dated('createdAt') }, { $group: { _id: '$consultantId', invoices: { $sum: 1 }, sales: { $sum: '$total' } } }]),
       SaleCommission.aggregate([{$match:{...dated('earnedAt'),cancelledAt:{$exists:false}}},{$unionWith:{coll:SharedSaleCommission.collection.name,pipeline:[{$match:{...dated('earnedAt'),cancelledAt:{$exists:false}}}]}},{$group:{_id:'$staffId',saleCommission:{$sum:'$amount'}}}]),

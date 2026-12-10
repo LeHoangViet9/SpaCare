@@ -285,8 +285,8 @@ assert.equal(state.TreatmentUse.find(row=>row.checkoutInvoiceId===unsignedComple
 
 // Booking can mix several standalone services and several existing treatments.
 const mixedPlanA='f6'.repeat(12),mixedPlanB='a7'.repeat(12);
-state.Treatment.push({_id:mixedPlanA,spaId,customerId,invoiceId:purchaseA._id,serviceId,name:'Covered A',totalSessions:4,remaining:4,status:'ACTIVE'},
- {_id:mixedPlanB,spaId,customerId,invoiceId:purchaseB._id,serviceId:secondServiceId,name:'Covered B',totalSessions:4,remaining:4,status:'ACTIVE'});
+state.Treatment.push({_id:mixedPlanA,spaId,customerId,invoiceId:purchaseA._id,serviceId,name:'Covered A',packageType:'SESSIONS',totalSessions:4,remaining:4,status:'ACTIVE'},
+ {_id:mixedPlanB,spaId,customerId,invoiceId:purchaseB._id,serviceId:secondServiceId,name:'Covered B',packageType:'SESSIONS',totalSessions:4,remaining:4,status:'ACTIVE'});
 const mixedBooking={customerId,serviceId,treatmentIds:[mixedPlanA,mixedPlanB],serviceIds:[serviceId,secondServiceId],staffId:performerId,startAt:arrival};
 const reservedMixed=await call('appointment',mixedBooking);
 const mixedVisit=state.Appointment.find(row=>row._id===reservedMixed.id);

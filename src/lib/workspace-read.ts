@@ -4,10 +4,11 @@ import { ServiceGroup } from './models';
 import { availableTreatmentFilter } from './treatment-rules';
 import mongoose from 'mongoose';
 import { readReport } from './report-read';
-import { Customer, Service, Product, ProductGroup, PackageTemplate, User, Appointment, Invoice, Deposit, Allocation, CashEntry, Treatment, TreatmentUse, Day, Audit } from './models';
+import { Customer, Service, Product, ProductGroup, PackageTemplate, User, Appointment, Invoice, Deposit, Allocation, CashEntry, Treatment, TreatmentUse, TreatmentUseAdjustment, Day, Audit } from './models';
 import { invoiceScope } from './invoice-read';
 import { canViewPage } from './navigation';
 import { ensure, spaDay, invoiceState } from './rules';
+import {effectiveTreatmentUseCount,loadTreatmentUseAdjustmentState} from './treatment-use-adjustment-rules';
 import { auditActions } from './audit-view';
 import { sectionCollection, literalPattern, workspaceQuery } from './workspace-query';
 import { listFilter } from './workspace-filters';
@@ -179,14 +180,25 @@ export async function readWorkspace(user: Actor, query: ReturnType<typeof worksp
     Customer.find({ $and: [access.customers, { _id: { $in: [...customerRefs, ...listed('customers').map(c => c._id), ...auditIds('customerId'), ...(query.customer ? [query.customer] : [])] } }] }).lean(),
   ]);
   const treatmentPageIds = collection === 'treatments' ? listed('treatments').map(t => t._id) : [];
-  const recordedUses = treatmentPageIds.length ? await TreatmentUse.aggregate([
-    { $match: { spaId: new mongoose.Types.ObjectId(user.spaId), treatmentId: { $in: treatmentPageIds } } },
-    { $group: { _id: '$treatmentId', count: { $sum: 1 } } },
-  ]) : [];
-  const recordedUseCounts = new Map(recordedUses.map(row => [String(row._id), row.count]));
+  const recordedUses = treatmentPageIds.length ? await TreatmentUse.find({spaId:user.spaId,treatmentId:{$in:treatmentPageIds}}).select('_id spaId treatmentId').lean() : [];
+  const adjustmentState=treatmentPageIds.length?await loadTreatmentUseAdjustmentState(user.spaId,treatmentPageIds,recordedUses):{validUseIds:new Set<string>(),invalidUseIds:new Set<string>(),invalidTreatmentIds:new Set<string>()};
+  const recordedUseCounts = new Map<string,number>(),rawUseCounts=new Map<string,number>();
+  for(const treatmentId of treatmentPageIds){const id=String(treatmentId);rawUseCounts.set(id,recordedUses.filter(use=>String(use.treatmentId)===id).length);recordedUseCounts.set(id,effectiveTreatmentUseCount(recordedUses,adjustmentState.validUseIds,treatmentId));}
   const editableTreatmentIds = new Set(treatmentPageIds.map(String));
   const cancelledPackageInvoiceSet = new Set(cancelledPackageInvoices.map(i => String(i._id)));
-  const packages = treatments.map(t => { const bill = packageInvoices.find(i => String(i._id) === String(t.invoiceId)); return { ...t, sourceInvoiceCancelled: cancelledPackageInvoiceSet.has(String(t.invoiceId)), ...(editableTreatmentIds.has(String(t._id)) ? { recordedUseCount: recordedUseCounts.get(String(t._id)) || 0 } : {}), serviceId: t.serviceId || bill?.serviceId, paymentDueDate: bill?.dueDate, paymentOverdue: !!bill?.dueDate && bill.paid < bill.total }; });
+  const packages = treatments.map(t => { const bill = packageInvoices.find(i => String(i._id) === String(t.invoiceId)); return { ...t, sourceInvoiceCancelled: cancelledPackageInvoiceSet.has(String(t.invoiceId)), ...(editableTreatmentIds.has(String(t._id)) ? { recordedUseCount: recordedUseCounts.get(String(t._id)) || 0,rawUseCount:rawUseCounts.get(String(t._id))||0,adjustmentHistoryInvalid:adjustmentState.invalidTreatmentIds.has(String(t._id)) } : {}), serviceId: t.serviceId || bill?.serviceId, paymentDueDate: bill?.dueDate, paymentOverdue: !!bill?.dueDate && bill.paid < bill.total }; });
+  if(primaryPage&&collection==='uses'&&primaryPage.rows.length){
+    const useRows=primaryPage.rows as any[],treatmentIds=[...new Map(useRows.filter(row=>row.treatmentId).map(row=>[String(row.treatmentId),row.treatmentId])).values()];
+    const useAdjustmentState=treatmentIds.length?await loadTreatmentUseAdjustmentState(user.spaId,treatmentIds,useRows):adjustmentState;
+    const adjustments=await TreatmentUseAdjustment.find({...scope,treatmentUseId:{$in:useRows.map(row=>row._id)}}).select('spaId treatmentUseId treatmentId actorId reason createdAt before after invoiceId kind effectiveUseDelta').lean();
+    const adjustmentActors=adjustments.length?await User.find({...scope,_id:{$in:adjustments.map(row=>row.actorId)}}).select('name').lean():[];
+    primaryPage.rows=useRows.map(row=>{
+      const useId=String(row._id),rows=adjustments.filter(item=>String(item.treatmentUseId)===useId);
+      const valid=useAdjustmentState.validUseIds.has(useId),adjustment=valid?rows[0]:undefined;
+      return {...row,returnAdjustmentStatus:valid?'VALID':rows.length||useAdjustmentState.invalidUseIds.has(useId)?'INVALID':'NONE',
+        returnAdjustment:adjustment?{...adjustment,actorName:adjustmentActors.find(person=>String(person._id)===String(adjustment.actorId))?.name||'Chủ spa'}:undefined};
+    });
+  }
   if (pages.invoices) pages.invoices.rows = listed('invoices').map(i => ({ ...i, status: i.status === 'CANCELLED' ? 'CANCELLED' : invoiceState(i.total, i.paid), canAllocate: user.role === 'OWNER' || assignableIds.has(String(i._id)) }));
   if (pages.treatments) pages.treatments.rows = listed('treatments').map(t => packages.find(p => String(p._id) === String(t._id)) || t);
   const spaObjectId = new mongoose.Types.ObjectId(user.spaId);

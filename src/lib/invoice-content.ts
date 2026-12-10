@@ -8,6 +8,7 @@ import {stockBalance} from './product-rules';
 import {packageSnapshot,packageStartOnPurchase,treatmentUsed} from './treatment-rules';
 import {saleablePackage} from './package-catalog';
 import {assertTreatmentTemplateCompatible,treatmentEditRights} from './treatment-edit';
+import {effectiveTreatmentUseCount,loadTreatmentUseAdjustmentState} from './treatment-use-adjustment-rules';
 
 const plain=(v:any)=>JSON.parse(JSON.stringify(v?.toObject?.()||v));
 const sid=(v:any)=>v?String(v):null;
@@ -17,6 +18,7 @@ export async function invoiceContentContext(spaId:string,invoice:any,session?:Cl
   const rows=async(model:mongoose.Model<any>,filter:any={})=>model.find({...scope,...filter}).sort({_id:1}).session(session||null).lean();
   const plans=await rows(Treatment,{invoiceId:invoice._id});
   const uses=await rows(TreatmentUse,{$or:[{checkoutInvoiceId:invoice._id},{_id:invoice.treatmentUseId||null},{treatmentId:{$in:plans.map(p=>p._id)}}]});
+  const adjustmentState=plans.length?await loadTreatmentUseAdjustmentState(spaId,plans.map(p=>p._id),uses,session):{validUseIds:new Set<string>(),invalidTreatmentIds:new Set<string>()};
   const appointments=await rows(Appointment,{$or:[{_id:invoice.appointmentId||null},{treatmentId:{$in:plans.map(p=>p._id)}},{treatmentIds:{$in:plans.map(p=>p._id)}}]});
   const payments=await rows(Payment,{invoiceId:invoice._id}),allocations=await rows(Allocation,{invoiceId:invoice._id}),cardUses=await rows(CashCardUse,{invoiceId:invoice._id});
   const gifts=await rows(Invoice,{giftOfInvoiceId:invoice._id}),giftCards=await rows(CashCard,{sourceInvoiceId:invoice._id});
@@ -45,7 +47,7 @@ export async function invoiceContentContext(spaId:string,invoice:any,session?:Cl
     productItems:productRows.map((r:any,index:number)=>({key:r.lineId||'product-'+index,sourceIndex:index,productId:String(r.productId),quantity:r.quantity,unitPrice:r.unitPrice,...(r.productSellerId||invoice.productSellerId?{productSellerId:String(r.productSellerId||invoice.productSellerId)}:{})})),
     packageItems:packageRows.map((r:any,index:number)=>({key:r.lineId||'package-'+index,sourceIndex:index,templateId:sid(r.templateId),total:r.total,promotion:r.promotion||'',...(r.totalSessions!==undefined?{totalSessions:r.totalSessions}:{}),...(r.durationMonths!==undefined?{durationMonths:r.durationMonths}:{}),...(r.startsOn?{startsOn:r.startsOn}:{}),...(r.expiresOn?{expiresOn:r.expiresOn}:{})}))};
   const unpricedPackages=plans.filter(p=>p.status!=='CANCELLED'&&!packageRows.some((r:any)=>sid(r.treatmentId)===sid(p._id)));
-  const globalLock=unpricedPackages.length?'Gói cũ thiếu giá từng dòng; cần đối soát nguồn, không suy ra từ tổng hóa đơn.':invoice.kind==='GIFT'?'Quà đã phát hành; giữ nguồn quyền lợi.':replaced?'Chứng từ đã thay tư vấn: đối soát chuỗi chứng từ trước.':settled?'Hoa hồng đã thuộc lương chốt; không sửa nguồn tính lương.':allocationHistory?'Khoản thu có phân bổ dòng lịch sử; cần đối soát phân bổ trước.':'';
+  const globalLock=unpricedPackages.length?'Gói cũ thiếu giá từng dòng; cần đối soát nguồn, không suy ra từ tổng hóa đơn.':adjustmentState.invalidTreatmentIds.size?'Lịch sử hoàn buổi không hợp lệ; khóa chỉnh sửa gói để OWNER đối soát.':invoice.kind==='GIFT'?'Quà đã phát hành; giữ nguồn quyền lợi.':replaced?'Chứng từ đã thay tư vấn: đối soát chuỗi chứng từ trước.':settled?'Hoa hồng đã thuộc lương chốt; không sửa nguồn tính lương.':allocationHistory?'Khoản thu có phân bổ dòng lịch sử; cần đối soát phân bổ trước.':'';
   const correctionScope=invoice.status!=='CANCELLED'&&(!invoice.kind||invoice.kind==='SERVICE')&&!invoice.treatmentId&&!invoice.treatmentUseId&&!invoice.appointmentId
     &&!plans.length&&!uses.length&&!appointments.length&&!packageRows.length&&!productRows.length&&!sessions.length&&!movements.length&&!gifts.length&&!giftCards.length&&!replaced&&!finalizedPayroll;
   const serviceLocks=serviceRows.map((r:any)=>{
@@ -71,13 +73,13 @@ export async function invoiceContentContext(spaId:string,invoice:any,session?:Cl
   });
   const correctionOnly=serviceLocks.some((r:any)=>r.correctionOnly);
   const packageLocks=packageRows.map((r:any)=>{
-    const plan=plans.find(p=>sid(p._id)===sid(r.treatmentId)),count=uses.filter(u=>sid(u.treatmentId)===sid(r.treatmentId)).length;
+    const plan=plans.find(p=>sid(p._id)===sid(r.treatmentId)),count=effectiveTreatmentUseCount(uses,adjustmentState.validUseIds,r.treatmentId);
     return globalLock||(financialHistory?'Gói đã có giao dịch; sửa quyền lợi tại Sửa gói, giá qua điều chỉnh tổng.':gifts.length||giftCards.length?'Gói có quà đã cấp; đối soát chứng từ quà trước.':!plan?'Thiếu nguồn quyền lợi gốc; cần đối soát.':treatmentUsed(plan,count)>0?'Gói đã dùng buổi; giữ nguồn, dùng Sửa gói cho quyền lợi còn lại.':appointments.some(a=>sid(a.treatmentId)===sid(plan._id)||(a.treatmentIds||[]).some((id:any)=>sid(id)===sid(plan._id)))?'Gói đã có lịch hẹn; đối soát lịch trước.':'');
   });
-  const catalogs={services:await rows(Service),products:await rows(Product),packageTemplates:await rows(PackageTemplate),staff:await rows(User,{role:{$in:['OWNER','STAFF']}}).then(people=>people.map(p=>({_id:p._id,name:p.name,role:p.role,active:p.active})))};
+  const catalogs={services:await rows(Service),products:await rows(Product),packageTemplates:await rows(PackageTemplate),customers:await rows(Customer).then(rows=>rows.map(c=>({_id:c._id,name:c.name,phone:c.phone}))),staff:await rows(User,{role:{$in:['OWNER','STAFF']}}).then(people=>people.map(p=>({_id:p._id,name:p.name,role:p.role,active:p.active})))};
   const sessionSnapshots=sessions.map((r:any)=>{const use=uses.find(u=>sid(u._id)===sid(r.treatmentUseId));return {...r,recipientName:use?.recipientName,recipientPhone:use?.recipientPhone,performerName:catalogs.staff.find(p=>sid(p._id)===sid(r.performerId||use?.staffId))?.name};});
   return {client,customer,unpricedPackages:unpricedPackages.map(p=>({id:p._id,name:p.name})),source:{serviceItems:serviceRows,productItems:productRows,packageItems:packageRows,treatmentSessions:sessionSnapshots},
-    locks:{correctionOnly,metadata:correctionOnly?'Chỉ đính chính dịch vụ hoặc kỹ thuật viên đã thực hiện.':replaced?'Chứng từ đã thay tư vấn; đối soát chuỗi chứng từ trước.':'',customer:'Khách hàng được giữ nguyên khi sửa hóa đơn.',
+    locks:{correctionOnly,metadata:correctionOnly?'Chỉ đính chính dịch vụ hoặc kỹ thuật viên đã thực hiện.':replaced?'Chứng từ đã thay tư vấn; đối soát chuỗi chứng từ trước.':'',customer:invoice.kind==='GIFT'||invoice.giftOfInvoiceId||invoice.financialRevision||replaced||financialHistory||performed||appointments.length||uses.length||gifts.length||giftCards.length||ledgers.length||movements.length||plans.some(p=>p.openingBalance)?'Không thể chuyển khách an toàn: hóa đơn có khoản thu, lịch hẹn, lượt dùng, quyền lợi chuyển sổ hoặc tham chiếu đã phát sinh; cần đối soát riêng.':'',
       consultant:correctionOnly?'Chỉ đính chính dịch vụ hoặc kỹ thuật viên đã thực hiện.':globalLock||(ledgers.length?'Đã có hoa hồng; đối soát người hưởng trước.':''),participants:correctionOnly?'Chỉ đính chính dịch vụ hoặc kỹ thuật viên đã thực hiện.':globalLock||(financialHistory||ledgers.length?'Dùng Thay người tư vấn bán gói để đối soát hoa hồng.':''),
       promotion:correctionOnly?'Chỉ đính chính dịch vụ hoặc kỹ thuật viên đã thực hiện.':gifts.length||giftCards.length?'Quà/thẻ đã phát hành; giữ nguồn khuyến mãi.':'',services:serviceLocks,products:globalLock,packages:packageLocks,
       treatmentSessions:sessions.length?(serviceLocks.some((r:any)=>r.technicianOnly)?'Chỉ đính chính KTV; dịch vụ, số buổi, chữ ký và thời điểm thực hiện được giữ nguyên.':'Buổi thuộc gói/quyền lợi; chưa có luồng đính chính an toàn cho dịch vụ hoặc kỹ thuật viên. Giữ nguyên số buổi, chữ ký và thời điểm thực hiện.'):'',
@@ -90,10 +92,15 @@ export async function prepareInvoiceContent(spaId:string,invoice:any,input:Invoi
   const context=await invoiceContentContext(spaId,invoice,session),{client,locks,catalogs,source,references}=context;
   const patch:Record<string,any>={},changedFields:string[]=[],planChanges:any[]=[],stockChanges:any[]=[];
   const serviceCommissionChanges:any[]=[],serviceCorrections:any[]=[],useChanges:any[]=[];
-  const after=plain(client),customerName=context.customer?.name;
+  const after=plain(client);let customerName=context.customer?.name;
   const set=(field:string,value:any)=>{if(!contentEqual((invoice as any)[field],value)){patch[field]=value;changedFields.push(field);}};
   const validatePerson=(id:string)=>{const person=catalogs.staff.find(p=>String(p._id)===id);ensure(person?.active,'Nhân sự đã ngừng hoạt động hoặc ngoài spa.',409);return person;};
-  ensure(input.customerId===undefined||input.customerId===client.customerId,'Không đổi khách hàng khi sửa hóa đơn.',409);
+  if(input.customerId!==undefined&&input.customerId!==client.customerId){
+    ensure(!locks.customer,locks.customer,409);
+    const customer=catalogs.customers.find((row:any)=>sid(row._id)===input.customerId);
+    ensure(customer,'Không tìm thấy khách hàng đích trong spa này.',409);
+    set('customerId',new mongoose.Types.ObjectId(input.customerId));after.customerId=input.customerId;customerName=customer.name;
+  }
   for(const field of ['description','dueDate','promotion'] as const)if(input[field]!==undefined&&!contentEqual(input[field],client[field])){
     ensure(!locks.metadata,locks.metadata,409);
     if(field==='promotion')ensure(!locks.promotion,locks.promotion,409);
@@ -261,6 +268,13 @@ export async function applyInvoiceContent(actor:{spaId:string;id:string;name:str
       &&use.sessionNumber===change.before.sessionNumber&&new Date(use.performedAt).toISOString()===new Date(change.before.performedAt).toISOString(),'Lịch sử buổi đã thay đổi. Tải lại và đối soát trước khi đính chính.',409);
     use.staffId=change.after.staffId?new mongoose.Types.ObjectId(change.after.staffId):undefined;
     await use.save({session});
+  }
+  if(prepared.patch.customerId){
+    for(const sourcePlan of prepared.context.references.plans){
+      const plan=await Treatment.findOne({...scope,_id:sourcePlan._id,invoiceId:invoice._id,customerId:invoice.customerId}).session(session);
+      ensure(plan,'Liệu trình không còn thuộc khách cũ của hóa đơn; cần đối soát trước khi chuyển khách.',409);
+      plan.customerId=prepared.patch.customerId;await plan.save({session});
+    }
   }
   for(const [field,value]of Object.entries(prepared.patch))invoice[field]=value;
 }

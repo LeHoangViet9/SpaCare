@@ -26,6 +26,7 @@ import { serviceGroupName, serviceGroupKey } from './service-groups';
 import { CashCard, CashCardUse } from './models';
 import { invoiceCardInput, cashCardInputs, cardPayment, ensureCardService, ignoredLineAllocations } from './cash-card-rules';
 import { timedPackage, treatmentAvailable, treatmentUseRemaining, treatmentUsed, useToken, packageSnapshot, packageStartOnPurchase } from './treatment-rules';
+import { treatmentUseState, verifiedTreatmentUseCount } from './treatment-use-adjustment-rules';
 import { leavesOverlap, summarizeLeave, monthlyLeaveSalary } from './leave-rules';
 import { packageCommissionDelta, sharedCommissionDeltas } from './sale-commission';
 import { applyInvoiceLinePayment } from './invoice-line-payments';
@@ -351,9 +352,11 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         ensure(purchase.status !== 'CANCELLED' || treatment.retainedAfterVoid, 'Chứng từ mua đã vô hiệu hóa và không giữ quyền lợi.', 409);
         ensure(String(purchase.customerId) === String(treatment.customerId), 'Chứng từ mua và gói không cùng khách.', 409);
         ensure(treatmentAvailable(treatment, day), 'Gói chưa đến ngày dùng, đã hết hạn, bảo lưu hoặc hết buổi.');
-        const recordedUseCount = await TreatmentUse.countDocuments({ ...scope, treatmentId: treatment._id }).session(session);
+        const useState=await treatmentUseState(actor.spaId,treatment._id,session);
+        const recordedUseCount=verifiedTreatmentUseCount(treatment,useState.uses,useState.adjustments);
         ensure(treatmentUseRemaining(treatment, recordedUseCount) > 0, 'Số lượt dùng đã đạt quyền lợi còn lại của gói.', 409);
-        return { purchase, recordedUseCount, remaining: treatmentUseRemaining(treatment, recordedUseCount) };
+        const nextSessionNumber=Math.max(recordedUseCount,...useState.uses.map((row:{sessionNumber?:number})=>Number.isSafeInteger(row.sessionNumber)?row.sessionNumber!:0))+1;
+        return { purchase, recordedUseCount, nextSessionNumber, remaining: treatmentUseRemaining(treatment, recordedUseCount) };
       };
       const commissionLedgerSnapshot = async (invoiceIds: unknown[]) => {
         const filter = { ...scope, invoiceId: { $in: invoiceIds } };
@@ -580,7 +583,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         ensure(!d.staffId || d.staffId === actor.id || actor.role === 'OWNER' || actor.cashier, 'Chỉ chủ spa hoặc thu ngân được chọn nhân viên thực hiện khác.', 403);
         const treatment = await get(Treatment, d.treatmentId);
         ensure(resolvedStaffId, `Chọn kỹ thuật viên cho ${lineLabel} (${treatment.name}).`);
-        const { purchase, recordedUseCount, remaining: remainingForUse } = await checkTreatmentUse(treatment);
+        const { purchase, recordedUseCount, nextSessionNumber, remaining: remainingForUse } = await checkTreatmentUse(treatment);
         if (d.remainingBefore !== undefined) {
           ensure(useToken(treatment) === d.remainingBefore, 'Số buổi đã thay đổi. Tải lại gói và yêu cầu khách ký lại.', 409);
         }
@@ -593,7 +596,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           ? await get(TreatmentUse, String(sharedInvoice.treatmentUseId)) : null;
         const confirmationUseId = firstUse?.signatureDigest === signatureDigest ? firstUse?._id : undefined;
         const confirmationMethod = d.signature ? (confirmationUseId ? 'INVOICE_SIGNATURE' : 'DRAWN_SIGNATURE') : 'STAFF_RECORDED';
-        const sessionNumber = treatmentUsed(treatment, recordedUseCount) + 1;
+        const sessionNumber = nextSessionNumber;
         const snapshot = JSON.stringify({ treatmentId: d.treatmentId, ...(appointmentId ? { appointmentId } : {}),
           customerId: String(ownerCustomer._id), customerName: ownerCustomer.name,
           ownerCustomerId: String(ownerCustomer._id), ownerCustomerName: ownerCustomer.name,
@@ -630,9 +633,9 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         await recorded.save({session});
         linkedInvoiceId = String(sessionInvoice._id);
         if (!sharedInvoice && service && staff && line.commission) await accrueCommission(sessionInvoice, String(staff._id), 'TREATMENT_USE', String(line.lineId), performedAt, line.commission, line);
-        if (timedPackage(treatment)) treatment.usedSessions = sessionNumber;
+        if (timedPackage(treatment)) treatment.usedSessions = recordedUseCount + 1;
         else {
-          if(treatment.openingBalance) treatment.usedSessions=sessionNumber;
+          if(treatment.openingBalance) treatment.usedSessions=recordedUseCount+1;
           treatment.remaining = remainingForUse - 1;
           if (!treatment.remaining) treatment.status = 'COMPLETED';
         }
@@ -985,7 +988,8 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const sourcePlans=await Treatment.find({...scope,invoiceId:target._id}).session(session);
           for(const plan of sourcePlans){
             const knownUnused=plan.packageType==='TIME'?plan.usedSessions===0:Number.isSafeInteger(plan.totalSessions)&&Number.isSafeInteger(plan.remaining)&&plan.totalSessions===plan.remaining;
-            ensure(plan.status==='CANCELLED'&&knownUnused&&treatmentUsed(plan,await TreatmentUse.countDocuments({...scope,treatmentId:plan._id}).session(session))===0,'Hóa đơn có quyền lợi gói/buổi đã dùng hoặc thiếu nguồn xác minh; không xác nhận lại như dịch vụ lẻ.',409);
+            const useState=await treatmentUseState(actor.spaId,plan._id,session);
+            ensure(plan.status==='CANCELLED'&&knownUnused&&treatmentUsed(plan,useState.effectiveCount)===0,'Hóa đơn có quyền lợi gói/buổi đã dùng hoặc thiếu nguồn xác minh; không xác nhận lại như dịch vụ lẻ.',409);
           }
           if (target.performedAt) { ensure(String(target.performedBy) === d.staffId||target.serviceItems?.some((item:any)=>String(item.performerId)===d.staffId), 'Dịch vụ đã ghi nhận cho nhân viên khác.', 409); break; }
           const fallback=await get(User,d.staffId);ensure(fallback.active,'Nhân viên không hoạt động.');
@@ -1795,6 +1799,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
             ...d,
             serviceId: invoice.serviceId,
             customerId: invoice.customerId,
+            packageType: 'SESSIONS',
             remaining: d.totalSessions,
           });
           break;
@@ -1810,7 +1815,8 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           ensure(String(invoice.customerId) === String(customer._id), 'Hóa đơn và gói không cùng khách.', 409);
           const service = await get(Service, d.serviceId);
           ensure(service.active || String(target.serviceId) === d.serviceId, 'Dịch vụ mới đã ngừng hoạt động.');
-          const recorded = await TreatmentUse.countDocuments({ ...scope, treatmentId: target._id }).session(session);
+          const useState=await treatmentUseState(actor.spaId,target._id,session);
+          const recorded=useState.effectiveCount;
           ensure(recorded === d.expectedUseCount, 'Lịch sử lượt dùng đã thay đổi. Tải lại và xem trước lại quyền lợi.', 409);
           let template;
           if(d.templateId){
