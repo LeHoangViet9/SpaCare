@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { assertWritesAllowed, isWriteFrozen, maintenanceResponse, writeFreezeMode } from '../src/lib/write-freeze.ts';
 
 test('production write-freeze fails closed when mode is missing or invalid', () => {
@@ -33,4 +35,10 @@ test('write guard permits writes only when explicitly OFF', () => {
     if (previous === undefined) delete process.env.SPACARE_WRITE_FREEZE;
     else process.env.SPACARE_WRITE_FREEZE = previous;
   }
+});
+
+test('operations route rejects frozen OWNER and STAFF requests before actor or operate', () => {
+  execFileSync(process.execPath, ['--import', 'tsx', '--experimental-test-module-mocks', fileURLToPath(new URL('./write-freeze-operations-fixture.ts', import.meta.url))], {
+    env: { ...process.env, NODE_ENV: 'test', SPACARE_WRITE_FREEZE: 'ON', MONGODB_URI: '' }, stdio: 'pipe', timeout: 15000,
+  });
 });

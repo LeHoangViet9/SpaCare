@@ -94,3 +94,41 @@ test('TC-12: Overview link resolves to /workspace instead of /', () => {
   assert.equal(workspaceHref('overview'), '/workspace');
   assert.equal(workspaceHref('appointments'), '/workspace/appointments');
 });
+
+test('write freeze allows only exact tenant login POST and keeps business writes blocked', async () => {
+  const previous = process.env.SPACARE_WRITE_FREEZE;
+  process.env.SPACARE_WRITE_FREEZE = 'ON';
+  try {
+    const login = middleware(new NextRequest('http://localhost/api/auth/login?returnTo=%2Fworkspace', { method: 'POST' }));
+    assert.equal(login.status, 200);
+    assert.equal(login.headers.get('x-middleware-next'), '1');
+
+    const blocked = [
+      ['POST', '/api/auth/register'], ['POST', '/api/auth/logout'], ['POST', '/api/platform/login'],
+      ['POST', '/api/operations'], ['POST', '/api/booking'], ['POST', '/api/notifications'],
+      ['POST', '/api/notifications/dispatch'], ['POST', '/api/notifications/daily-close'],
+      ['POST', '/api/product-images'], ['POST', '/api/appointments/checkout'],
+      ['POST', '/api/platform/spas'], ['POST', '/api/platform/spas/a/imports'],
+      ['POST', '/api/platform/imports/b/commit'],
+      ['POST', '/api/auth/login-extra'], ['POST', '/api/auth/login/'],
+      ['PUT', '/api/auth/login'], ['PATCH', '/api/auth/login'], ['DELETE', '/api/auth/login'],
+    ];
+    for (const [method, path] of blocked) {
+      const response = middleware(new NextRequest(new URL(path, 'http://localhost'), { method }));
+      assert.equal(response.status, 503, `${method} ${path} must remain frozen`);
+      assert.equal((await response.json()).code, 'WRITE_FREEZE');
+    }
+
+    // The middleware stops before any route actor()/operate() work; role cookies do not bypass it.
+    for (const role of ['OWNER', 'STAFF']) {
+      const response = middleware(new NextRequest('http://localhost/api/operations', {
+        method: 'POST', headers: { cookie: `spacare_session=synthetic-${role.toLowerCase()}` },
+      }));
+      assert.equal(response.status, 503, `${role} business operations must remain frozen`);
+      assert.equal((await response.json()).code, 'WRITE_FREEZE');
+    }
+  } finally {
+    if (previous === undefined) delete process.env.SPACARE_WRITE_FREEZE;
+    else process.env.SPACARE_WRITE_FREEZE = previous;
+  }
+});

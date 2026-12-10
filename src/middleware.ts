@@ -6,7 +6,8 @@ export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const sessionToken = request.cookies.get('spacare_session')?.value;
 
-  if (isWriteFrozen() && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
+  const isTenantLogin = pathname === '/api/auth/login' && request.method === 'POST';
+  if (isWriteFrozen() && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && !isTenantLogin) {
     return maintenanceResponse(request.headers.get('x-request-id') || undefined);
   }
 
