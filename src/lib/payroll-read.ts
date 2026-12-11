@@ -5,8 +5,7 @@ import { Commission, InvoiceLineCommission, Payroll, User, Service, StaffLeave, 
 import { monthBounds, payrollCommissionPeriod, payrollMonth } from './payroll-rules';
 import { ensure } from './rules';
 import type { Actor } from './auth';
-import { legacySettledInvoiceLineIds, settledPayrollIdsIn } from './commission-settlement';
-import mongoose from 'mongoose';
+import { settledCommissionLedgerIdSet, settledPayrollIdsIn } from './commission-settlement';
 export function payrollQuery(params: URLSearchParams) {
   return z.object({ month: payrollMonth, employee: z.union([z.literal(''), z.string().regex(/^[a-f\d]{24}$/i)]).default(''),
     leavePage: z.coerce.number().int().min(1).max(1000000).default(1), workPage: z.coerce.number().int().min(1).max(1000000).default(1), view: z.enum(['salary', 'commission']).default('salary'), page: z.coerce.number().int().min(1).max(1000000).default(1) }).parse(Object.fromEntries(params));
@@ -52,8 +51,19 @@ export async function readPayroll(user: Actor, q: ReturnType<typeof payrollQuery
     : await Commission.aggregate([...combinedFilter,{$sort:{earnedAt:-1,_id:-1}},{$skip:(page-1)*10},{$limit:10}]);
   let displayRows = q.view === 'commission' ? await commissionCustomers(user.spaId, rows) : rows;
   const summary = await Commission.aggregate([...combinedFilter,{$group:{_id:'$category',amount:{$sum:'$amount'},count:{$sum:1}}}]);
-  const legacySettledLineIds = [...await legacySettledInvoiceLineIds({ ...scope, spaId: user.spaId })].map(id => new mongoose.Types.ObjectId(id));
-  const unsettled = await Commission.aggregate([...combined(payrollCommissionPeriod({...scope,$or:[{payrollId:{$exists:false}},{payrollId:null}]},q.month),legacySettledLineIds),{$group:{_id:null,amount:{$sum:'$amount'},count:{$sum:1}}}]);
+  const validationFilter = {...payrollCommissionPeriod(scope,q.month),cancelledAt:{$exists:false}};
+  const validationRows = {
+    commission: await Commission.find(validationFilter).select('_id payrollId staffId earnedAt').lean(),
+    invoiceLineCommission: await InvoiceLineCommission.find(validationFilter).select('_id payrollId staffId earnedAt').lean(),
+    saleCommission: await SaleCommission.find(validationFilter).select('_id payrollId staffId earnedAt').lean(),
+    sharedSaleCommission: await SharedSaleCommission.find(validationFilter).select('_id payrollId staffId earnedAt').lean(),
+  };
+  // A read must not present a partial projection when snapshot/link data is
+  // inconsistent. The same strict resolver used by writes rejects the response.
+  const settledLedgerIds = await settledCommissionLedgerIdSet({ ...scope, spaId: user.spaId }, validationRows);
+  const settledLineIds = validationRows.invoiceLineCommission
+    .filter(row => settledLedgerIds.has(String(row._id))).map(row => row._id);
+  const unsettled = await Commission.aggregate([...combined(payrollCommissionPeriod({...scope,$or:[{payrollId:{$exists:false}},{payrollId:null}]},q.month),settledLineIds),{$group:{_id:null,amount:{$sum:'$amount'},count:{$sum:1}}}]);
   let salarySummary: Array<{_id:string;count:number;total:number}> = [];
   const payrolls = q.view === 'commission' ? await Payroll.find({ ...scope, $or:[{_id:{$in:rows.map(r=>r.payrollId).filter(Boolean)}},{month:q.month}] }).select('staffId month status commissionIds invoiceLineCommissionIds saleCommissionIds sharedSaleCommissionIds').lean() : [];
   const services = user.role === 'OWNER' && q.view === 'commission' ? await Service.find({ spaId: user.spaId }).select('name commission active').sort({ name: 1, _id: 1 }).lean() : [];
@@ -70,7 +80,7 @@ export async function readPayroll(user: Actor, q: ReturnType<typeof payrollQuery
   const leaveSummary = people.filter(p=>!q.employee || String(p._id)===q.employee).map(p=>({staffId:p._id,...summarizeLeave(allLeaves.filter(r=>String(r.staffId)===String(p._id)),q.month)}));
   if(q.view === 'salary') {
     const settledPayrollIds = await settledPayrollIdsIn({ spaId: user.spaId }, rows);
-    const pending = await Commission.aggregate([...combined(payrollCommissionPeriod({...scope,staffId:{$in:selectedPeople.map(p=>p._id)},$or:[{payrollId:{$exists:false}},{payrollId:null},{payrollId:{$in:rows.filter(r=>r.status==='DRAFT').map(r=>r._id)}}]},q.month),legacySettledLineIds),{$group:{_id:{staffId:'$staffId',category:'$category'},amount:{$sum:'$amount'},ids:{$push:'$_id'}}}]);
+    const pending = await Commission.aggregate([...combined(payrollCommissionPeriod({...scope,staffId:{$in:selectedPeople.map(p=>p._id)},$or:[{payrollId:{$exists:false}},{payrollId:null},{payrollId:{$in:rows.filter(r=>r.status==='DRAFT').map(r=>r._id)}}]},q.month),settledLineIds),{$group:{_id:{staffId:'$staffId',category:'$category'},amount:{$sum:'$amount'},ids:{$push:'$_id'}}}]);
     displayRows=salaryOverviewRows(pagePeople,rows,pending,workSummary,leaveSummary,q.month,settledPayrollIds);
     const summaries=new Map<string,{_id:string;count:number;total:number}>();
     for(const row of salaryOverviewRows(selectedPeople,rows,pending,workSummary,leaveSummary,q.month,settledPayrollIds)) {

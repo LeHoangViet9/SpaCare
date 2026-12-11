@@ -17,7 +17,7 @@ import { saleablePackage } from './package-catalog';
 import { replacePackageAdvisor } from './invoice-replacement';
 import { coversVisit } from './appointment-checkout';
 import { invoiceDeletionBlock, repriceInvoiceItems } from './invoice-correction';
-import { hasSettledCommissionLedgers, legacySettledInvoiceLineIds } from './commission-settlement';
+import { hasSettledCommissionLedgers, settledCommissionLedgerIdSet } from './commission-settlement';
 import { sequenceInvoiceCode } from './invoice-code';
 import { queueAppointmentCreatedNotifications, queueInvoiceNotifications } from './notification-events';
 import { appointmentServiceIds } from './appointment-services';
@@ -515,26 +515,31 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         invoice.saleCommissionAccrued=total; await invoice.save({session});
       };
       const pendingCommissions = async (staffId: string, month: string, ownerPayrollId?: unknown) => {
-        const ownership = ownerPayrollId
-          ? {$or:[{payrollId:{$exists:false}},{payrollId:null},{payrollId:ownerPayrollId}]}
-          : {$or:[{payrollId:{$exists:false}},{payrollId:null}]};
-        const filter = {...payrollCommissionPeriod({...scope,staffId,...ownership},month)};
-        const service = await Commission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
-        const lineCandidates = await InvoiceLineCommission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
-        // Production drafts before invoiceLineCommissionIds stored line IDs in commissionIds.
-        // An already approved/paid legacy payroll is immutable, so exclude those IDs without
-        // backfilling operational data. Drafts remain eligible and are normalized on approval.
-        const legacySettled = await legacySettledInvoiceLineIds(
-          { ...scope, staffId }, lineCandidates.map(c => c._id), session,
-        );
-        const line = lineCandidates.filter(c=>!legacySettled.has(String(c._id)));
-        const sale = await SaleCommission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
-        const shared = await SharedSaleCommission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
+        const filter = {...payrollCommissionPeriod({...scope,staffId},month),cancelledAt:{$exists:false}};
+        const service = await Commission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const lineCandidates = await InvoiceLineCommission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const sale = await SaleCommission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const shared = await SharedSaleCommission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const candidates = {
+          commission: service,
+          invoiceLineCommission: lineCandidates,
+          saleCommission: sale,
+          sharedSaleCommission: shared,
+        };
+        // Resolve every candidate before filtering. Ambiguous snapshot membership,
+        // stale payroll links, or missing membership must fail closed, never vanish.
+        const settled = await settledCommissionLedgerIdSet(scope, candidates, session);
+        const eligible = <T extends { _id: unknown; payrollId?: unknown }>(rows: T[]) => rows.filter(row =>
+          !settled.has(String(row._id)) && (row.payrollId == null || (ownerPayrollId != null && String(row.payrollId) === String(ownerPayrollId))));
+        const openService = eligible(service);
+          const openLines = eligible(lineCandidates);
+        const openSale = eligible(sale);
+        const openShared = eligible(shared);
         return [
-          ...service.map(c=>({...c.toObject(),ledgerType:'commission'})),
-          ...line.map(c=>({...c.toObject(),ledgerType:'invoiceLineCommission'})),
-          ...sale.map(c=>({...c.toObject(),ledgerType:'saleCommission'})),
-          ...shared.map(c=>({...c.toObject(),ledgerType:'sharedSaleCommission'})),
+          ...openService.map(c=>({...c.toObject(),ledgerType:'commission'})),
+          ...openLines.map(c=>({...c.toObject(),ledgerType:'invoiceLineCommission'})),
+          ...openSale.map(c=>({...c.toObject(),ledgerType:'saleCommission'})),
+          ...openShared.map(c=>({...c.toObject(),ledgerType:'sharedSaleCommission'})),
         ];
       };
       const newLineId = () => new mongoose.Types.ObjectId();

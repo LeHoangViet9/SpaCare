@@ -1,112 +1,149 @@
 import type { ClientSession } from 'mongoose';
 import { Commission, InvoiceLineCommission, Payroll, SaleCommission, SharedSaleCommission } from './models';
 import { isSettledPayrollSnapshot, payrollSnapshotLedgerIds } from './salary-overview';
+import { ensure, spaDay } from './rules';
 
 type TenantScope = { spaId: unknown; staffId?: unknown };
 type CommissionLedgerName = 'commission' | 'invoiceLineCommission' | 'saleCommission' | 'sharedSaleCommission';
 export type CommissionRows = Record<CommissionLedgerName, Array<{ _id: unknown; payrollId?: unknown }>>;
 
-// Legacy approved payrolls may hold InvoiceLineCommission IDs in commissionIds
-// without backfilling payrollId on the ledger row. Keep that immutable history
-// authoritative without mutating old payroll or commission documents.
-export async function legacySettledCommissionLedgerIds(
-  scope: TenantScope,
-  candidates: Partial<Record<CommissionLedgerName, unknown[]>>,
-  session: ClientSession,
-): Promise<Record<CommissionLedgerName, Set<string>>> {
-  const rawIds: Record<CommissionLedgerName, unknown[]> = {
-    commission: (candidates.commission || []).filter(Boolean),
-    invoiceLineCommission: (candidates.invoiceLineCommission || []).filter(Boolean),
-    saleCommission: (candidates.saleCommission || []).filter(Boolean),
-    sharedSaleCommission: (candidates.sharedSaleCommission || []).filter(Boolean),
-  };
-  const ids: Record<CommissionLedgerName, string[]> = {
-    commission: rawIds.commission.map(String),
-    invoiceLineCommission: rawIds.invoiceLineCommission.map(String),
-    saleCommission: rawIds.saleCommission.map(String),
-    sharedSaleCommission: rawIds.sharedSaleCommission.map(String),
-  };
-  const clauses: Record<string, unknown>[] = [];
-  if (rawIds.commission.length) clauses.push({ commissionIds: { $in: rawIds.commission } });
-  if (rawIds.invoiceLineCommission.length) clauses.push(
-    { commissionIds: { $in: rawIds.invoiceLineCommission } },
-    { invoiceLineCommissionIds: { $in: rawIds.invoiceLineCommission } },
-  );
-  if (rawIds.saleCommission.length) clauses.push({ saleCommissionIds: { $in: rawIds.saleCommission } });
-  if (rawIds.sharedSaleCommission.length) clauses.push({ sharedSaleCommissionIds: { $in: rawIds.sharedSaleCommission } });
+type PayrollSnapshotRow = {
+  _id: unknown;
+  status: string;
+  staffId?: unknown;
+  month?: string;
+  commissionIds?: unknown[];
+  invoiceLineCommissionIds?: unknown[];
+  saleCommissionIds?: unknown[];
+  sharedSaleCommissionIds?: unknown[];
+};
+type CommissionSnapshotMembership = Record<CommissionLedgerName, Map<string, PayrollSnapshotRow[]>>;
 
-  const settled: Record<CommissionLedgerName, Set<string>> = {
-    commission: new Set(),
-    invoiceLineCommission: new Set(),
-    saleCommission: new Set(),
-    sharedSaleCommission: new Set(),
-  };
-  if (!clauses.length) return settled;
-
-  const payrolls = await Payroll.find({ ...scope, status: { $in: ['APPROVED', 'PAID'] }, $or: clauses })
-    .select('commissionIds invoiceLineCommissionIds saleCommissionIds sharedSaleCommissionIds')
-    .session(session)
-    .lean();
-  for (const payroll of payrolls) {
-    for (const id of payroll.commissionIds || []) {
-      const value = String(id);
-      if (ids.commission.includes(value)) settled.commission.add(value);
-      if (ids.invoiceLineCommission.includes(value)) settled.invoiceLineCommission.add(value);
-    }
-    for (const id of payroll.invoiceLineCommissionIds || []) {
-      const value = String(id);
-      if (ids.invoiceLineCommission.includes(value)) settled.invoiceLineCommission.add(value);
-    }
-    for (const id of payroll.saleCommissionIds || []) {
-      const value = String(id);
-      if (ids.saleCommission.includes(value)) settled.saleCommission.add(value);
-    }
-    for (const id of payroll.sharedSaleCommissionIds || []) {
-      const value = String(id);
-      if (ids.sharedSaleCommission.includes(value)) settled.sharedSaleCommission.add(value);
-    }
-  }
-  return settled;
+function idsInPayrollSnapshot(type: CommissionLedgerName, payroll: PayrollSnapshotRow): string[] {
+  const values = type === 'commission' ? payroll.commissionIds || []
+    : type === 'invoiceLineCommission' ? [...(payroll.commissionIds || []), ...(payroll.invoiceLineCommissionIds || [])]
+    : type === 'saleCommission' ? payroll.saleCommissionIds || []
+    : payroll.sharedSaleCommissionIds || [];
+  return values.map(String);
 }
 
-export async function legacySettledInvoiceLineIds(
+function snapshotMembershipCount(type: CommissionLedgerName, payroll: PayrollSnapshotRow, ledgerId: string): number {
+  return idsInPayrollSnapshot(type, payroll).filter(id => id === ledgerId).length;
+}
+
+/** Keeps each matching closed payroll document so ambiguity cannot disappear into a Set. */
+export function mapClosedCommissionSnapshotMembership(
+  payrolls: PayrollSnapshotRow[],
+  candidates: CommissionRows,
+): CommissionSnapshotMembership {
+  const membership: CommissionSnapshotMembership = {
+    commission: new Map(), invoiceLineCommission: new Map(),
+    saleCommission: new Map(), sharedSaleCommission: new Map(),
+  };
+  for (const payroll of payrolls) {
+    if (!['APPROVED', 'PAID'].includes(String(payroll.status))) continue;
+    for (const type of Object.keys(membership) as CommissionLedgerName[]) {
+      const snapshotIds = idsInPayrollSnapshot(type, payroll);
+      const candidateIds = new Set(candidates[type].map(row => String(row._id)));
+      for (const id of snapshotIds) {
+        if (!candidateIds.has(id)) continue;
+        const records = membership[type].get(id) || [];
+        records.push(payroll);
+        membership[type].set(id, records);
+      }
+    }
+  }
+  return membership;
+}
+
+/**
+ * Resolves a candidate against actual snapshot membership and its payroll link.
+ * Any missing, mismatched, duplicate, or otherwise ambiguous relationship fails closed.
+ */
+export function classifyCommissionSnapshotMembership(
+  type: CommissionLedgerName,
+  ledger: { _id: unknown; payrollId?: unknown; staffId?: unknown; earnedAt?: Date | string },
+  membership: CommissionSnapshotMembership,
+  linkedPayroll: PayrollSnapshotRow | undefined,
+): 'OPEN' | 'SETTLED' {
+  const ledgerId = String(ledger._id);
+  const linkedPayrollId = ledger.payrollId == null ? undefined : String(ledger.payrollId);
+  const matches = membership[type].get(ledgerId) || [];
+  ensure(matches.length <= 1,
+    'Ledger hoa hồng xuất hiện trong nhiều snapshot lương đã chốt; cần đối soát.', 409);
+
+  if (!linkedPayrollId) {
+    ensure(matches.length === 0,
+      'Snapshot lương đã chốt có ledger nhưng ledger thiếu payrollId tương ứng; cần đối soát.', 409);
+    return 'OPEN';
+  }
+
+  ensure(linkedPayroll && String(linkedPayroll._id) === linkedPayrollId,
+    'Ledger hoa hồng liên kết tới payroll không tồn tại; cần đối soát.', 409);
+  const earnedAt = new Date(ledger.earnedAt || NaN);
+  ensure(linkedPayroll!.staffId != null && ledger.staffId != null
+    && String(linkedPayroll!.staffId) === String(ledger.staffId)
+    && Number.isFinite(earnedAt.getTime()) && linkedPayroll!.month === spaDay(earnedAt).slice(0, 7),
+  'Payroll và ledger hoa hồng không khớp nhân viên hoặc kỳ; cần đối soát.', 409);
+  const linkedSnapshotMembershipCount = snapshotMembershipCount(type, linkedPayroll!, ledgerId);
+  if (linkedPayroll!.status === 'DRAFT') {
+    ensure(linkedSnapshotMembershipCount === 1 && matches.length === 0,
+      'Ledger hoa hồng liên kết payroll DRAFT không nhất quán với snapshot; cần đối soát.', 409);
+    return 'OPEN';
+  }
+
+  ensure(['APPROVED', 'PAID'].includes(String(linkedPayroll!.status))
+    && matches.length === 1 && String(matches[0]._id) === linkedPayrollId && linkedSnapshotMembershipCount === 1,
+  'Ledger hoa hồng không khớp duy nhất với snapshot payroll đã chốt; cần đối soát.', 409);
+  return 'SETTLED';
+}
+
+export async function commissionSnapshotMembership(
   scope: TenantScope,
-  candidateIds: unknown[] = [],
+  candidates: CommissionRows,
   session?: ClientSession,
-): Promise<Set<string>> {
-  const ids = candidateIds.filter(Boolean);
-  const filter: Record<string, unknown> = {
-    ...scope,
-    status: { $in: ['APPROVED', 'PAID'] },
-    ...(ids.length ? { $or: [{ commissionIds: { $in: ids } }, { invoiceLineCommissionIds: { $in: ids } }] } : {}),
-  };
-  let query = Payroll.find(filter).select('commissionIds invoiceLineCommissionIds');
-  if (session) query = query.session(session);
-  const payrolls = await query.lean();
-  const settled = new Set<string>();
-  for (const payroll of payrolls) {
-    for (const id of [...(payroll.commissionIds || []), ...(payroll.invoiceLineCommissionIds || [])]) {
-      const value = String(id);
-      if (!ids.length || ids.some(candidate => String(candidate) === value)) settled.add(value);
-    }
-  }
-  return settled;
+): Promise<{ membership: CommissionSnapshotMembership; linkedPayrolls: Map<string, PayrollSnapshotRow> }> {
+  const clauses: Record<string, unknown>[] = [];
+  if (candidates.commission.length) clauses.push({ commissionIds: { $in: candidates.commission.map(row => row._id) } });
+  if (candidates.invoiceLineCommission.length) clauses.push(
+    { commissionIds: { $in: candidates.invoiceLineCommission.map(row => row._id) } },
+    { invoiceLineCommissionIds: { $in: candidates.invoiceLineCommission.map(row => row._id) } },
+  );
+  if (candidates.saleCommission.length) clauses.push({ saleCommissionIds: { $in: candidates.saleCommission.map(row => row._id) } });
+  if (candidates.sharedSaleCommission.length) clauses.push({ sharedSaleCommissionIds: { $in: candidates.sharedSaleCommission.map(row => row._id) } });
+
+  const snapshotFields = 'staffId month commissionIds invoiceLineCommissionIds saleCommissionIds sharedSaleCommissionIds';
+  const closedSnapshots = clauses.length
+    ? await Payroll.find({ ...scope, status: { $in: ['APPROVED', 'PAID'] }, $or: clauses })
+      .select(`_id status ${snapshotFields}`).session(session || null).lean() as PayrollSnapshotRow[]
+    : [];
+  const membership = mapClosedCommissionSnapshotMembership(closedSnapshots, candidates);
+  const linkedIds = [...new Set(Object.values(candidates).flatMap(rows => rows)
+    .map(row => row.payrollId).filter((id): id is NonNullable<typeof id> => id != null).map(String))];
+  const linkedRows = linkedIds.length
+    ? await Payroll.find({ ...scope, _id: { $in: linkedIds } }).select(`_id status ${snapshotFields}`).session(session || null).lean() as PayrollSnapshotRow[]
+    : [];
+  return { membership, linkedPayrolls: new Map(linkedRows.map(row => [String(row._id), row])) };
 }
 
+// Legacy approved payrolls may hold InvoiceLineCommission IDs in commissionIds.
+// The strict resolver below accepts that field for compatibility, but still
+// requires the ledger's payrollId to identify the same unique snapshot.
 export async function hasSettledInvoiceLineCommission(
   scope: TenantScope,
   rows: Array<{ _id: unknown; payrollId?: unknown }>,
   session: ClientSession,
 ): Promise<boolean> {
-  if (rows.some(row => row.payrollId)) return true;
   if (!rows.length) return false;
-  return (await legacySettledInvoiceLineIds(scope, rows.map(row => row._id), session)).size > 0;
+  return (await settledCommissionLedgerIdSet(scope, {
+    commission: [], invoiceLineCommission: rows, saleCommission: [], sharedSaleCommission: [],
+  }, session)).size > 0;
 }
 
 export async function hasSettledCommissionLedgers(
   scope: TenantScope,
   rows: CommissionRows,
-  session: ClientSession,
+  session?: ClientSession,
 ): Promise<boolean> {
   return (await settledCommissionLedgerIdSet(scope, rows, session)).size > 0;
 }
@@ -115,36 +152,17 @@ export async function hasSettledCommissionLedgers(
 export async function settledCommissionLedgerIdSet(
   scope: TenantScope,
   rows: CommissionRows,
-  session: ClientSession,
+  session?: ClientSession,
 ): Promise<Set<string>> {
   const result = new Set<string>();
-  const directPayrollIds = new Map<string, string[]>();
-  for (const row of Object.values(rows).flat()) {
-    if (!row.payrollId) continue;
-    const key = String(row.payrollId);
-    const list = directPayrollIds.get(key) || [];
-    list.push(String(row._id));
-    directPayrollIds.set(key, list);
-  }
-  if (directPayrollIds.size) {
-    const payrolls = await Payroll.find({ ...scope, _id: { $in: [...directPayrollIds.keys()] } })
-      .select('_id status')
-      .session(session)
-      .lean();
-    const statusById = new Map(payrolls.map(p => [String(p._id), String(p.status)]));
-    for (const [payrollId, ledgerIds] of directPayrollIds) {
-      if (statusById.get(payrollId) !== 'DRAFT') {
-        for (const id of ledgerIds) result.add(id);
+  const { membership, linkedPayrolls } = await commissionSnapshotMembership(scope, rows, session);
+  for (const type of Object.keys(rows) as CommissionLedgerName[]) {
+    for (const row of rows[type]) {
+      if (classifyCommissionSnapshotMembership(type, row, membership,
+        row.payrollId == null ? undefined : linkedPayrolls.get(String(row.payrollId))) === 'SETTLED') {
+        result.add(String(row._id));
       }
     }
-  }
-  const settled = await legacySettledCommissionLedgerIds(
-    scope,
-    Object.fromEntries(Object.entries(rows).map(([name, ledgerRows]) => [name, ledgerRows.map(row => row._id)])) as Partial<Record<CommissionLedgerName, unknown[]>>,
-    session,
-  );
-  for (const ids of Object.values(settled)) {
-    for (const id of ids) result.add(id);
   }
   return result;
 }

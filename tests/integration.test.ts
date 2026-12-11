@@ -38,7 +38,7 @@ import { readWorkspace } from '../src/lib/workspace-read';
 import { readInvoice } from '../src/lib/invoice-read';
 import { readCustomerHistory } from '../src/lib/customer-history';
 import { readPayroll, payrollQuery } from '../src/lib/payroll-read';
-import { monthBounds } from '../src/lib/payroll-rules';
+import { monthBounds, payrollCommissionPeriod } from '../src/lib/payroll-rules';
 import { workspaceQuery } from '../src/lib/workspace-query';
 import { reservePublicBooking } from '../src/lib/public-booking';
 import { platformSpaOperation } from '../src/lib/platform-spas';
@@ -2425,7 +2425,8 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await call('completeInvoiceService', { id: extraBill.id, staffId: who.id });
       const extraCommission=(await InvoiceLineCommission.findOne({spaId,invoiceId:extraBill.id}))!;
       assert.equal(String(extraCommission.staffId),who.id);
-      await assert.rejects(call('approvePayroll', { id: draft.id, expectedTotal: original.total }), status(409));
+      await assert.rejects(call('approvePayroll', { id: draft.id, expectedTotal: original.total }), /Số tiền đã thay đổi/i,
+        'approval with a newly earned unassigned commission must reach the stale amount guard');
       const afterRejectedApproval=await InvoiceLineCommission.find({_id:{$in:original.invoiceLineCommissionIds}}).lean();
       assert.ok(afterRejectedApproval.every((row:any)=>!row.payrollId),'a failed approval must roll back every payrollId assignment');
       assert.equal((await InvoiceLineCommission.findById(extraCommission._id))!.payrollId,undefined,'failed approval must leave the newly earned line pending');
@@ -2443,17 +2444,26 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       // It may retain that owner, but may never claim a ledger assigned to another payroll.
       const retryOwnedLineId=refreshed.invoiceLineCommissionIds[0];
       const otherPayrollStaff=await User.create({spaId,name:'Other payroll owner',email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role:'STAFF'});
-      const otherPayroll=await Payroll.create({spaId,staffId:otherPayrollStaff._id,staffName:otherPayrollStaff.name,month,baseSalary:0,commissionTotal:0,total:0,commissionIds:[],invoiceLineCommissionIds:[retryOwnedLineId],status:'APPROVED',approvedBy:actor.id,approvedAt:new Date()});
+      const otherPayroll=await Payroll.create({spaId,staffId:otherPayrollStaff._id,staffName:otherPayrollStaff.name,month,baseSalary:0,commissionTotal:0,total:0,commissionIds:[],invoiceLineCommissionIds:[retryOwnedLineId],status:'DRAFT'});
       const assignedToOtherPayroll=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:{$exists:false}},{$set:{payrollId:otherPayroll._id}});
       assert.equal(assignedToOtherPayroll.matchedCount,1);
       const draftBeforeForeignOwnerReject=(await Payroll.findById(draft.id))!.toObject();
-      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/Số tiền đã thay đổi/i);
+      // The draft is intentionally stale only in the earlier, unassigned extra
+      // commission case. This separate corrupted ownership case must fail at
+      // strict snapshot validation before the amount guard.
+      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/Payroll và ledger hoa hồng không khớp nhân viên hoặc kỳ/i);
       assert.deepEqual((await Payroll.findById(draft.id))!.toObject(),draftBeforeForeignOwnerReject,'approval must leave the draft unchanged when a snapshot ledger belongs to another payroll');
       assert.ok((await Payroll.findById(otherPayroll._id))!.invoiceLineCommissionIds.some((id:any)=>String(id)===String(retryOwnedLineId)),'foreign payroll snapshot retains the ledger ID');
       assert.equal(String((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId),String(otherPayroll._id),'rejected approval must not reassign a ledger from another payroll');
       const releasedForeignOwner=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:otherPayroll._id},{$unset:{payrollId:1}});
       assert.equal(releasedForeignOwner.matchedCount,1);
       assert.equal((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId,undefined);
+      // The deliberately malformed owner was a mutable DRAFT projection. Clear
+      // its stale membership before assigning the ledger to the real draft;
+      // closed APPROVED/PAID snapshots must never be rewritten this way.
+      const releasedForeignDraftSnapshot=await Payroll.updateOne({spaId,_id:otherPayroll._id,status:'DRAFT'},{$pull:{invoiceLineCommissionIds:retryOwnedLineId}});
+      assert.equal(releasedForeignDraftSnapshot.matchedCount,1);
+      assert.ok(!(await Payroll.findById(otherPayroll._id))!.invoiceLineCommissionIds.some((id:any)=>String(id)===String(retryOwnedLineId)));
       const claimedForSameDraft=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:{$exists:false}},{$set:{payrollId:refreshed._id}});
       assert.equal(claimedForSameDraft.matchedCount,1);
       assert.equal(String((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId),String(refreshed._id));
@@ -2593,9 +2603,51 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const payrollPreviewBill=await call('serviceInvoice',{customerId:customer.id,items:[{serviceId:lineService.id,total:100000,performerId:String(person._id)}]});
       const payrollPreviewLine=(await InvoiceLineCommission.findOne({spaId,invoiceId:payrollPreviewBill.id}))!;
 
-      const draft=await call('savePayroll',{staffId:String(person._id),month:currentMonth,bonus:0,deductions:0,note:''});
+      assert.equal(payrollPreviewLine.payrollId,undefined,'a newly earned line enters payroll as unassigned');
+      assert.equal(await Payroll.countDocuments({spaId,staffId:person._id,month:currentMonth,status:'DRAFT'}),0,'no prior draft owns this employee/month');
+      // Capture exactly the candidates pendingCommissions can load before savePayroll.
+      // Include every ledger family and every same-spa payroll snapshot so a strict
+      // resolver failure reports the concrete relationship without production logging.
+      const candidateFilter={spaId,staffId:person._id,...payrollCommissionPeriod({},currentMonth),cancelledAt:{$exists:false}};
+      const commissionCandidates=await Commission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const lineCandidates=await InvoiceLineCommission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const saleCandidates=await SaleCommission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const sharedSaleCandidates=await SharedSaleCommission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const payrollCandidates=await Payroll.find({spaId}).select('_id spaId staffId month status commissionIds invoiceLineCommissionIds saleCommissionIds sharedSaleCommissionIds').sort({_id:1}).lean();
+      const candidateRows=[
+        ...commissionCandidates.map((ledger:any)=>({ledgerType:'Commission',ledger})),
+        ...lineCandidates.map((ledger:any)=>({ledgerType:'InvoiceLineCommission',ledger})),
+        ...saleCandidates.map((ledger:any)=>({ledgerType:'SaleCommission',ledger})),
+        ...sharedSaleCandidates.map((ledger:any)=>({ledgerType:'SharedSaleCommission',ledger})),
+      ];
+      const snapshotIds=(type:string,payroll:any)=>type==='Commission'?(payroll.commissionIds||[]).map(String)
+        :type==='InvoiceLineCommission'?[...(payroll.commissionIds||[]),...(payroll.invoiceLineCommissionIds||[])].map(String)
+        :type==='SaleCommission'?(payroll.saleCommissionIds||[]).map(String)
+        :(payroll.sharedSaleCommissionIds||[]).map(String);
+      const candidateState=candidateRows.map(({ledgerType,ledger})=>{
+        const ledgerId=String(ledger._id),linkedPayroll=payrollCandidates.find((payroll:any)=>String(payroll._id)===String(ledger.payrollId));
+        const memberships=payrollCandidates.flatMap((payroll:any)=>{
+          const ids=snapshotIds(ledgerType,payroll),occurrences=ids.filter((id:string)=>id===ledgerId).length;
+          return occurrences?[{payrollId:String(payroll._id),spaId:String(payroll.spaId),employeeId:String(payroll.staffId),month:payroll.month,status:payroll.status,occurrences}]:[];
+        });
+        return {ledgerType,id:ledgerId,spaId:String(ledger.spaId),employeeId:String(ledger.staffId),earnedAt:ledger.earnedAt?.toISOString?.()??String(ledger.earnedAt),vietnamMonth:spaDay(ledger.earnedAt).slice(0,7),payrollId:ledger.payrollId==null?null:String(ledger.payrollId),linkedPayroll:linkedPayroll?{id:String(linkedPayroll._id),spaId:String(linkedPayroll.spaId),employeeId:String(linkedPayroll.staffId),month:linkedPayroll.month,status:linkedPayroll.status}:null,memberships};
+      });
+      const draftInconsistencies=candidateState.filter((row:any)=>row.linkedPayroll?.status==='DRAFT'
+        &&(row.memberships.filter((membership:any)=>membership.payrollId===row.payrollId&&membership.status==='DRAFT').reduce((count:number,membership:any)=>count+membership.occurrences,0)!==1
+          ||row.memberships.some((membership:any)=>['APPROVED','PAID'].includes(membership.status))));
+      assert.deepEqual(draftInconsistencies,[],`Unexpected DRAFT payroll ledger relationship before savePayroll: ${JSON.stringify(draftInconsistencies)}`);
+      let draft:any;
+      try {
+        draft=await call('savePayroll',{staffId:String(person._id),month:currentMonth,bonus:0,deductions:0,note:''});
+      } catch(error) {
+        assert.fail(`savePayroll rejected with candidate ledger/payroll state: ${JSON.stringify(candidateState)}; error=${String((error as Error)?.message||error)}`);
+      }
       const saved=(await Payroll.findById(draft.id))!;
+      assert.equal(saved.status,'DRAFT');assert.equal(String(saved.staffId),String(person._id));assert.equal(saved.month,currentMonth);
       assert.equal(saved.commissionTotal,12000);assert.deepEqual(saved.invoiceLineCommissionIds.map(String),[String(payrollPreviewLine._id)]);
+      assert.equal((await InvoiceLineCommission.findById(payrollPreviewLine._id))!.payrollId,undefined,'DRAFT inclusion is a mutable projection and does not assign ledger ownership');
+      assert.equal(await Payroll.countDocuments({spaId,status:{$in:['APPROVED','PAID']},$or:[{commissionIds:payrollPreviewLine._id},{invoiceLineCommissionIds:payrollPreviewLine._id}]}),0,
+        'the new draft ledger is absent from all closed snapshots');
       const view=await readPayroll(actor,payrollQuery(new URLSearchParams({month:currentMonth,employee:String(person._id)})));
       assert.equal(view.summary.unsettled,12000);assert.equal(view.summary.unsettledCount,1);
     });
