@@ -35,6 +35,10 @@ const editContext={client:{customerId:'b'.repeat(24),description:invoice.descrip
  source:{serviceItems:[],productItems:[],packageItems:[],treatmentSessions:[]},catalogs:{staff:[],services:[],products:[],packageTemplates:[],customers:[]},locks:{services:[],packages:[]},references:{gifts:[],giftCards:[]}};
 const correction=renderToStaticMarkup(createElement(InvoiceAdjustmentDialog,{invoice:{...invoice,editContext},mode:'CORRECT',onChanged(){},onClose(){}}));
 assert.ok(correction.includes('Ngày hóa đơn'));assert.ok(correction.includes('type="date"'));assert.ok(correction.includes('Tổng tiền sau sửa'));assert.ok(correction.includes('Hóa đơn đã trả đủ'));assert.ok(correction.includes('Xem trước thay đổi'));assert.ok(correction.includes('invoice-adjustment-scroll'));assert.ok(correction.includes('invoice-adjustment-actions'));
+const correctionOnlyContext={...editContext,locks:{...editContext.locks,correctionOnly:true}};
+const correctionOnly=renderToStaticMarkup(createElement(InvoiceAdjustmentDialog,{invoice:{...invoice,editContext:correctionOnlyContext},mode:'CORRECT',onChanged(){},onClose(){}}));
+assert.ok(correctionOnly.includes('Ngày hóa đơn'));assert.ok(correctionOnly.includes('type="date"'));assert.ok(correctionOnly.includes('value="2026-11-05"'));
+assert.ok(!correctionOnly.includes('name="revisedTotal"'),'correctionOnly keeps total locked while exposing the invoice date');
 const handling=renderToStaticMarkup(createElement(InvoiceHandlingMenu,{invoice,treatment:null,reasons:{edit:'',date:'',cancel:'',replace:'Chưa đủ đối soát hoa hồng',void:''},onEdit(){},onVoid(){},onReplaced(){}}));
 for(const removed of ['Chỉ sửa tổng hóa đơn không tạo khoản thu','Ngày thu cũ và mới phải có sổ','Không dùng Thanh toán hôm nay','vì cần đối soát hoa hồng riêng','tổng hóa đơn − số tiền đã thanh toán'])assert.ok(!correction.includes(removed));
 assert.equal(invoiceAdjustmentErrorText('Sổ ngày 2026-11-07 chưa mở hoặc đã chốt. Chưa có quy trình điều chỉnh khoản thu của ngày đã chốt an toàn; không sửa snapshot.'),'Không thể chỉnh khoản thu: sổ ngày 07/11/2026 chưa mở hoặc đã chốt.');

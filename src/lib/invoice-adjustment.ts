@@ -268,7 +268,9 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   }
   const now=new Date();
   const businessDate=invoiceCommissionDate({...invoice.toObject(),createdAt:correctedDate||invoice.createdAt});
-  const commissionPeriods=dateChanged?await moveInvoiceCommissionPeriod(actor.spaId,{...invoice.toObject(),createdAt:businessDate},invoice.createdAt,session,false):[];
+  const commissionPeriods=dateChanged
+    ? await moveInvoiceCommissionPeriod(actor.spaId,{...invoice.toObject(),createdAt:businessDate},invoice.createdAt,session,false)
+    : {moved:[],kept:[],movedCount:0,keptCount:0,settledCount:0};
   // Compensations stay in the invoice business period unless the original ledger
   // is actually settled in an APPROVED/PAID payroll snapshot.
   const settledLedgerIds = commissionChanges.length ? await settledCommissionLedgerIdSet(scope, {
@@ -305,13 +307,24 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   const after={...before,...(content?.patch||{}),total:newTotal,paid:balance!.paid,adjustmentCredit:balance!.credit,
     status:d.mode==='VOID'?'CANCELLED':invoiceState(newTotal,balance!.paid),...(correctedDate?{createdAt:correctedDate.toISOString(),recordedAt:invoice.recordedAt||invoice.createdAt}:{})};
   const previewToken=createHash('sha256').update(JSON.stringify({before,after,reconciliation})).digest('hex');
-  const changedFields=[...(content?.changedFields||[]),...(dateChanged?['createdAt']:[]),...(commissionPeriods.length?['commissionPeriod']:[]),...(newTotal!==invoice.total?['total']:[]),...(balance!.paid!==invoice.paid?['paid']:[]),...(balance!.credit!==(invoice.adjustmentCredit||0)?['adjustmentCredit']:[]),...(receiptChanges.length?['receipts']:[]),...(mistaken?['reversedReceipts']:[]),...(treatmentUseAdjustments.length?['treatmentUses']:[])];
+  const changedFields=[...(content?.changedFields||[]),...(dateChanged?['createdAt']:[]),...(commissionPeriods.movedCount?['commissionPeriod']:[]),...(newTotal!==invoice.total?['total']:[]),...(balance!.paid!==invoice.paid?['paid']:[]),...(balance!.credit!==(invoice.adjustmentCredit||0)?['adjustmentCredit']:[]),...(receiptChanges.length?['receipts']:[]),...(mistaken?['reversedReceipts']:[]),...(treatmentUseAdjustments.length?['treatmentUses']:[])];
   const noChanges=d.mode==='CORRECT'&&changedFields.length===0&&!balance!.depositReturn&&!balance!.cardReturn&&commissionChanges.length===0;
   const preview={before,after,reconciliation,previewToken,delta:newTotal-invoice.total,changedFields:[...new Set(changedFields)],noChanges};
   if(!commit)return preview;
   ensure(d.confirmed && d.expectedPreview===previewToken,'Cần xem trước và xác nhận lại đối soát mới nhất.',409);
   if(mistaken)ensure(d.mistakenReceiptsConfirmed===true,'Cần xác nhận các khoản được chọn là nhập nhầm, không phải tiền đã nhận thật.',409);
   if(noChanges)return {id:String(invoice._id),noChanges:true,message:'Không có thay đổi.'};
+  // Re-read and move the source ledgers before creating this correction's
+  // compensating ledgers. The preview describes the existing source set; a
+  // second pass after compensation writes would incorrectly include those new
+  // rows and make a valid preview appear stale. This remains inside the same
+  // transaction, so any later failure rolls these updates back.
+  if(dateChanged){
+    const appliedPeriods=await moveInvoiceCommissionPeriod(actor.spaId,{...invoice.toObject(),createdAt:businessDate},invoice.createdAt,session);
+    ensure(JSON.stringify(appliedPeriods.moved.map(row=>String(row.ledgerId)).sort())===JSON.stringify(commissionPeriods.moved.map(row=>String(row.ledgerId)).sort())
+      &&JSON.stringify(appliedPeriods.kept.map(row=>String(row.ledgerId)).sort())===JSON.stringify(commissionPeriods.kept.map(row=>String(row.ledgerId)).sort()),
+      'Hoa hồng thay đổi sau bước xem trước; tải lại và đối soát lại.',409);
+  }
   const adjustmentId=new mongoose.Types.ObjectId();
   const createdReceiptReversals=mistaken?await applyMistakenReceipts(actor,mistaken,payments,receipts,adjustmentId,d.reason,session):[];
   if(treatmentUseAdjustments.length)await TreatmentUseAdjustment.create(treatmentUseAdjustments.map(({packageName:_,...row})=>({...scope,...row,
@@ -393,9 +406,7 @@ export async function adjustInvoice(actor:Actor,d:Input,session:ClientSession,co
   if(invoice.productCommissionVersion===1)invoice.productCommissionAccrued=productTarget;
   await invoice.save({session});
   // createdAt is immutable under Mongoose timestamps; update only the invoice's
-  // business issue date explicitly; move only unsettled commission periods when
-  // the invoice date changed. Receipt dates and operational timestamps stay independent.
-  if(dateChanged)await moveInvoiceCommissionPeriod(actor.spaId,{...invoice.toObject(),createdAt:businessDate},invoice.createdAt,session);
+  // business issue date explicitly. Receipt dates and operational timestamps stay independent.
   if(correctedDate)await Invoice.updateOne({...scope,_id:invoice._id},{$set:{createdAt:correctedDate,recordedAt:invoice.recordedAt||invoice.createdAt}},{session,timestamps:false,overwriteImmutable:true});
   const savedAfter={...copy(invoice),...(correctedDate?{createdAt:correctedDate,recordedAt:invoice.recordedAt||invoice.createdAt}:{})};
   await InvoiceAdjustment.create([{...scope,_id:adjustmentId,invoiceId:invoice._id,customerId:invoice.customerId,actorId:actor.id,mode:d.mode,reason:d.reason,

@@ -1,5 +1,6 @@
 import {withFixtureProductSeller} from './product-seller-input';
 import {invoiceBusinessDateIntegration} from './invoice-business-date-integration';
+import {invoiceAdjustmentBusinessDateIntegration} from './invoice-adjustment-business-date-integration';
 import {availableFixtureStaffPhone,staffPhoneIntegration} from './staff-phone-integration';
 import { platformAdminIntegration } from './platform-admin-integration';
 import {platformImportIntegration} from './platform-import-integration';
@@ -2571,17 +2572,83 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
         const invoice=(await Invoice.findById(bill.id))!;
         const line=(await InvoiceLineCommission.findOne({spaId,invoiceId:bill.id}))!;
         const month=new Date(prior);month.setMonth(month.getMonth()-offset);
-        await Payroll.create({spaId,staffId:person._id,staffName:person.name,month:month.toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).slice(0,7),baseSalary:4000000,earnedBase:4000000,commissionTotal:12000,serviceCommissionTotal:12000,saleCommissionTotal:0,commissionCount:1,commissionIds:[line._id],bonus:0,deductions:0,total:4012000,note:'Legacy '+statusValue,status:statusValue});
-        const beforeInvoice=JSON.stringify(invoice.toObject());const beforeLine=JSON.stringify(line.toObject());
+        const payrollMonth=month.toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).slice(0,7);
+        const earnedAt=new Date(`${payrollMonth}-15T12:00:00+07:00`);
+        // Model the real source period and the legacy snapshot field used before
+        // invoiceLineCommissionIds existed; the ledger still links to that one
+        // exact payroll, as approvePayroll/payPayroll do in production.
+        await Invoice.updateOne({spaId,_id:invoice._id},{$set:{createdAt:earnedAt}},{timestamps:false,overwriteImmutable:true});
+        await InvoiceLineCommission.updateOne({spaId,_id:line._id},{$set:{earnedAt}});
+        const payrollId=new mongoose.Types.ObjectId();
+        const payroll=await Payroll.create({_id:payrollId,spaId,staffId:person._id,staffName:person.name,month:payrollMonth,baseSalary:4000000,earnedBase:4000000,commissionTotal:12000,serviceCommissionTotal:12000,saleCommissionTotal:0,commissionCount:1,commissionIds:[line._id],bonus:0,deductions:0,total:4012000,note:'Legacy '+statusValue,status:statusValue,approvedBy:owner._id,approvedAt:earnedAt,...(statusValue==='PAID'?{paidBy:owner._id,paidAt:earnedAt}:{})});
+        if(statusValue==='PAID'){
+          const receipt=await CashEntry.create({spaId,payrollId:payroll._id,employeeId:person._id,amount:payroll.total,direction:'OUT',method:'CASH',kind:'PAYROLL',day:payrollMonth+'-15',actorId:owner._id,note:'Legacy paid payroll'});
+          await Payroll.updateOne({spaId,_id:payroll._id},{$set:{receiptId:receipt._id}});
+        }
+        await InvoiceLineCommission.updateOne({spaId,_id:line._id},{$set:{payrollId:payroll._id}});
+        const linkedLine=(await InvoiceLineCommission.findById(line._id))!;
+        const linkedSnapshot=(await Payroll.findById(payroll._id))!;
+        assert.equal(String(linkedLine.spaId),String(spaId));assert.equal(String(linkedLine.staffId),String(person._id));
+        assert.equal(spaDay(linkedLine.earnedAt).slice(0,7),payrollMonth);
+        assert.equal(String(linkedLine.payrollId),String(linkedSnapshot._id));
+        assert.equal(String(linkedSnapshot.spaId),String(spaId));assert.equal(String(linkedSnapshot.staffId),String(person._id));
+        assert.equal(linkedSnapshot.month,payrollMonth);assert.equal(linkedSnapshot.status,statusValue);
+        assert.equal(linkedSnapshot.commissionIds.filter((id:any)=>String(id)===String(line._id)).length,1);
+        assert.equal(linkedSnapshot.invoiceLineCommissionIds.filter((id:any)=>String(id)===String(line._id)).length,0);
+        assert.equal(await Payroll.countDocuments({spaId,staffId:person._id,month:payrollMonth,status:'DRAFT'}),0);
+        const beforeInvoice=JSON.stringify((await Invoice.findById(invoice._id))!.toObject());const beforeLine=JSON.stringify((await InvoiceLineCommission.findById(line._id))!.toObject());
+        const beforePayroll=JSON.stringify((await Payroll.findById(payroll._id))!.toObject());
         const auditCount=await Audit.countDocuments({spaId,targetId:invoice._id});
+        const assertSettledStateUnchanged=async()=>{
+          assert.equal(JSON.stringify((await Invoice.findById(invoice._id))!.toObject()),beforeInvoice);
+          assert.equal(JSON.stringify((await InvoiceLineCommission.findById(line._id))!.toObject()),beforeLine);
+          assert.equal(JSON.stringify((await Payroll.findById(payroll._id))!.toObject()),beforePayroll);
+          assert.equal(await Audit.countDocuments({spaId,targetId:invoice._id}),auditCount);
+        };
         const correction={id:bill.id,expectedUpdatedAt:invoice.updatedAt.toISOString(),description:invoice.description,total:invoice.total,reason:'Legacy settled must block'};
         for(const [action,data] of [['updateInvoice',correction],['cancelInvoice',{id:bill.id,expectedUpdatedAt:invoice.updatedAt.toISOString(),reason:correction.reason}],['deleteInvoice',{id:bill.id,expectedUpdatedAt:invoice.updatedAt.toISOString(),reason:correction.reason,confirmDelete:true}]] as const) {
           await assert.rejects(call(action,data),status(409));
-          assert.equal(JSON.stringify((await Invoice.findById(invoice._id))!.toObject()),beforeInvoice);
-          assert.equal(JSON.stringify((await InvoiceLineCommission.findById(line._id))!.toObject()),beforeLine);
+          await assertSettledStateUnchanged();
         }
-        assert.equal(await Audit.countDocuments({spaId,targetId:invoice._id}),auditCount);
-        assert.equal((await InvoiceLineCommission.findById(line._id))!.payrollId,undefined);
+        const sameMonthDateOnly={...correction,issuedOn:`${payrollMonth}-01`};
+        await assert.rejects(call('updateInvoice',sameMonthDateOnly),status(409));
+        await assertSettledStateUnchanged();
+        assert.equal(String((await InvoiceLineCommission.findById(line._id))!.payrollId),String(payroll._id));
+
+        // Use a service-level Commission ledger so updateInvoice reaches the
+        // settled-snapshot guard instead of its earlier line-commission guard.
+        const settledServiceStaff=await User.create({spaId,name:`Settled service ledger ${statusValue}`,email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role:'STAFF',baseSalary:4000000});
+        const settledServiceMonth=priorMonth;
+        const serviceLedgerDate=new Date(`${settledServiceMonth}-02T12:00:00+07:00`);
+        const settledServiceInvoice=await Invoice.create({spaId,customerId:customer.id,serviceId:lineService.id,kind:'SERVICE',description:'Settled service commission invoice',total:100000,paid:0,status:'OPEN',createdAt:serviceLedgerDate});
+        const serviceLedger=await Commission.create({spaId,staffId:settledServiceStaff._id,staffName:settledServiceStaff.name,serviceId:lineService.id,serviceName:lineService.name,customerId:customer.id,invoiceId:settledServiceInvoice._id,category:'SERVICE',sourceType:'INVOICE',sourceId:settledServiceInvoice._id,amount:12000,earnedAt:serviceLedgerDate});
+        const servicePayroll=await Payroll.create({spaId,staffId:settledServiceStaff._id,staffName:settledServiceStaff.name,month:settledServiceMonth,baseSalary:4000000,earnedBase:4000000,commissionTotal:12000,serviceCommissionTotal:12000,saleCommissionTotal:0,commissionCount:1,commissionIds:[serviceLedger._id],bonus:0,deductions:0,total:4012000,status:statusValue,approvedBy:owner._id,approvedAt:serviceLedgerDate,...(statusValue==='PAID'?{paidBy:owner._id,paidAt:serviceLedgerDate}:{})});
+        if(statusValue==='PAID'){
+          const servicePayrollReceipt=await CashEntry.create({spaId,payrollId:servicePayroll._id,employeeId:settledServiceStaff._id,amount:servicePayroll.total,direction:'OUT',method:'CASH',kind:'PAYROLL',day:settledServiceMonth+'-02',actorId:owner._id,note:'Settled service commission fixture'});
+          await Payroll.updateOne({spaId,_id:servicePayroll._id},{$set:{receiptId:servicePayrollReceipt._id}});
+        }
+        serviceLedger.payrollId=servicePayroll._id;await serviceLedger.save();
+        assert.equal(String(serviceLedger.spaId),String(spaId));assert.equal(String(serviceLedger.staffId),String(settledServiceStaff._id));
+        assert.equal(spaDay(serviceLedger.earnedAt).slice(0,7),settledServiceMonth);
+        assert.equal(String(serviceLedger.payrollId),String(servicePayroll._id));
+        assert.equal(String(servicePayroll.spaId),String(spaId));assert.equal(String(servicePayroll.staffId),String(settledServiceStaff._id));
+        assert.equal(servicePayroll.month,settledServiceMonth);assert.equal(servicePayroll.status,statusValue);
+        assert.equal(servicePayroll.commissionIds.filter((id:any)=>String(id)===String(serviceLedger._id)).length,1);
+        assert.equal(await InvoiceLineCommission.countDocuments({spaId,invoiceId:settledServiceInvoice._id}),0);
+        const settledServiceBefore={invoice:JSON.stringify((await Invoice.findById(settledServiceInvoice._id))!.toObject()),ledger:JSON.stringify((await Commission.findById(serviceLedger._id))!.toObject()),payroll:JSON.stringify((await Payroll.findById(servicePayroll._id))!.toObject()),audit:await Audit.countDocuments({spaId,targetId:settledServiceInvoice._id})};
+        const assertServiceSettlementUnchanged=async()=>{
+          assert.equal(JSON.stringify((await Invoice.findById(settledServiceInvoice._id))!.toObject()),settledServiceBefore.invoice);
+          assert.equal(JSON.stringify((await Commission.findById(serviceLedger._id))!.toObject()),settledServiceBefore.ledger);
+          assert.equal(JSON.stringify((await Payroll.findById(servicePayroll._id))!.toObject()),settledServiceBefore.payroll);
+          assert.equal(await Audit.countDocuments({spaId,targetId:settledServiceInvoice._id}),settledServiceBefore.audit);
+        };
+        const settledGuard=(error:any)=>error.status===409&&/Hoa hồng đã thuộc bảng lương duyệt\/đã chi/.test(error.message);
+        const serviceContentEdit={id:String(settledServiceInvoice._id),expectedUpdatedAt:(await Invoice.findById(settledServiceInvoice._id))!.updatedAt.toISOString(),description:'Attempted content edit',total:100000,reason:'Settled service ledger must block'};
+        await assert.rejects(call('updateInvoice',serviceContentEdit),settledGuard);
+        await assertServiceSettlementUnchanged();
+        const serviceDateOnly={...serviceContentEdit,description:settledServiceInvoice.description,issuedOn:`${settledServiceMonth}-01`};
+        await assert.rejects(call('updateInvoice',serviceDateOnly),settledGuard);
+        await assertServiceSettlementUnchanged();
       }
 
       const crossTenantBill=await call('serviceInvoice',{customerId:customer.id,items:[{serviceId:lineService.id,total:100000,performerId:String(person._id)}]});
@@ -3138,6 +3205,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       }
     });
     await t.test('late invoice business date: revenue, commissions, automatic drafts, receipt preservation and settled locks',()=>invoiceBusinessDateIntegration(extraSpaIds));
+    await t.test('invoice adjustment business date: real aggregation, four ledgers, projected payroll, rollback and settled snapshot protection',test=>invoiceAdjustmentBusinessDateIntegration(extraSpaIds,test));
     await t.test('package advisor replacement: preservation, rounding, chain, payroll, race and rollback',()=>invoiceReplacementIntegration(extraSpaIds));
     await t.test('P2 replacement: real transfer, distinct ledger timestamps, payroll periods and scoped legacy migration',()=>invoiceReplacementP2Integration(extraSpaIds));
   } catch (error) {

@@ -138,6 +138,10 @@ Thực thu hôm nay, sổ thu chi, báo cáo dòng tiền và chốt sổ cùng 
 
 PROPOSED kỹ thuật: thao tác ngày đơn thuần vẫn ghi `InvoiceAdjustment`/audit trước-sau, nhưng không đánh dấu `financialRevision`; nhờ đó không khóa quy trình đảo khoản thu hợp lệ và không làm thay đổi snapshot chốt sổ.
 
+## Ngày hóa đơn trong CORRECT có correctionOnly — 11/12/2026
+
+CONFIRMED theo yêu cầu mới nhất: form CORRECT luôn hiển thị Ngày hóa đơn, kể cả khi `correctionOnly` khóa tổng và khoản thu. Giá trị đầu vào lấy từ `Invoice.createdAt` theo ngày Việt Nam; OWNER có thể sửa ngày độc lập, xem trước ngày cũ/mới và gửi `issuedOn` qua `applyInvoiceAdjustment`. Chọn lại ngày hiện tại không tạo delta, changed field, chứng từ điều chỉnh hoặc audit giả. Ngày hóa đơn không phải Hạn thanh toán và không đổi ngày thu tiền. Giữ nguyên guard API hiện tại: không gộp đổi ngày với một đính chính dịch vụ/KTV thực sự trong cùng request; việc đó vẫn phải tách thao tác để tránh thay đổi tính kỳ hoa hồng cùng lúc.
+
 ## Gộp sửa ngày và làm gọn vô hiệu hóa — 06/11/2026 (ưu tiên mới nhất)
 
 CONFIRMED theo yêu cầu người dùng mới nhất 07/11/2026: Sửa hóa đơn chỉ cho thay ngày và tổng tiền theo guard; nội dung gốc chỉ đọc, không sửa nội dung hoặc dòng hàng hóa/dịch vụ, số lượng, người thực hiện hay quyền lợi gói. Giữ lý do và đối chiếu trước/sau. Một luồng Vô hiệu hóa hóa đơn dùng cho chưa thu và đã thu, không xóa cứng hoặc tự hoàn tiền. Chỉ hiện kho/gói/quà khi có liên quan thực tế. Dịch vụ đơn chỉ hiện hóa đơn/khách, số đã thanh toán/còn nợ, ảnh hưởng, lý do, Quay lại và Vô hiệu hóa hóa đơn; vẫn xem trước/đối soát trước xác nhận. Đảo giao dịch trong sổ tiền vẫn riêng cho khoản thu ghi nhầm/trùng khi hóa đơn đúng, giữ guard hiện có. Đổi tư vấn giữ luồng riêng do giới hạn đối soát hoa hồng V1; không gộp thay tư vấn với sửa ngày/tiền. Hai điểm sửa gói đang dùng và các bất biến lịch sử vẫn giữ.

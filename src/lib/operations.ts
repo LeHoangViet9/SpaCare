@@ -694,6 +694,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
       let target: any;
       let appointmentBefore: Record<string, unknown> | undefined;
       let linkedInvoiceId: string | undefined;
+      let commissionPeriods: Awaited<ReturnType<typeof moveInvoiceCommissionPeriod>> | undefined;
       let treatmentUseId: string | undefined;
       let replacementAppointmentId: string | undefined;
       let financialBefore: Record<string, unknown> | undefined;
@@ -759,6 +760,8 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           for(const day of new Set([oldDay,d.issuedOn])) {
             ensure(!await Day.exists({...scope,day,status:'CLOSED'}).session(session),'Ngày '+day+' đã chốt sổ. Chủ spa cần mở lại trước khi sửa ngày hóa đơn.',409);
           }
+          const proposedBusinessDate = d.issuedOn === oldDay ? invoice.createdAt : new Date(d.issuedOn+'T12:00:00+07:00');
+          await moveInvoiceCommissionPeriod(actor.spaId, { ...invoice.toObject(), createdAt: proposedBusinessDate }, invoice.createdAt, session, false);
           const receiptChanges: {receiptId:string;paymentId:string;amount:number;method:string;before:string;after:string}[]=[];
           if(d.adjustPaymentDates) {
             ensure(!invoice.refunded,'Hóa đơn đã hoàn tiền cần đối soát riêng trước khi sửa ngày thu.');
@@ -782,7 +785,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const before={createdAt:invoice.createdAt,recordedAt:invoice.recordedAt};
           const createdAt=d.issuedOn===oldDay ? invoice.createdAt : new Date(d.issuedOn+'T12:00:00+07:00');
           const recordedAt=invoice.recordedAt || invoice.createdAt;
-          const commissionPeriods = await moveInvoiceCommissionPeriod(actor.spaId, { ...invoice.toObject(), createdAt }, invoice.createdAt, session);
+          commissionPeriods = await moveInvoiceCommissionPeriod(actor.spaId, { ...invoice.toObject(), createdAt }, invoice.createdAt, session);
           await Invoice.updateOne({...scope,_id:invoice._id},{$set:{createdAt,recordedAt,updatedAt:new Date()}},{session,timestamps:false,overwriteImmutable:true});
           await create(Audit,{actorId:actor.id,action:op,targetId:invoice._id,details:{reason:d.reason,adjustPaymentDates:d.adjustPaymentDates,receiptChanges,commissionPeriods,before,after:{createdAt,recordedAt}}});
           return {id:String(invoice._id),invoiceId:String(invoice._id),message:d.adjustPaymentDates ? 'Đã điều chỉnh ngày hóa đơn và ngày thu tiền. Số tiền không đổi.' : 'Đã điều chỉnh ngày hóa đơn. Giữ nguyên tiền và lịch sử thực hiện.'};
@@ -1487,6 +1490,15 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
             ensure(d.issuedOn <= spaDay(), 'Không nhập hóa đơn ngày tương lai.');
             ensure(!await Day.exists({...scope,day:d.issuedOn,status:'CLOSED'}).session(session), 'Ngày hóa đơn mới đã chốt sổ. Chủ spa cần mở lại trước khi sửa.',409);
           }
+          if (correctedDate) {
+            await moveInvoiceCommissionPeriod(
+              actor.spaId,
+              { ...target.toObject(), createdAt: correctedDate },
+              target.createdAt,
+              session,
+              false
+            );
+          }
           appointmentBefore=target.toObject();
           const plan=plans.find(p=>String(p.invoiceId)===String(target._id));
           if(cancelling) {
@@ -1571,7 +1583,14 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           }
           target.description=d.items && d.description===target.description ? target.serviceItems.map((item:any)=>item.name).join(' + ') : d.description; target.total=d.total; if (d.dueDate !== undefined) target.dueDate=d.dueDate; target.status=invoiceState(d.total,target.paid || 0);
           await target.save({session});
-          await moveInvoiceCommissionPeriod(actor.spaId, { ...target.toObject(), createdAt: correctedDate || target.createdAt }, target.createdAt, session);
+          if (correctedDate) {
+            commissionPeriods = await moveInvoiceCommissionPeriod(
+              actor.spaId,
+              { ...target.toObject(), createdAt: correctedDate },
+              target.createdAt,
+              session
+            );
+          }
           if(correctedDate) {
             // Mongoose timestamps make createdAt immutable by default. This scoped
             // correction is part of the same owner-only audited transaction.
@@ -1952,6 +1971,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
       }
       if (action !== 'checkout' && (invoiceCreationActions.has(op)||op==='completeAppointment')) await applyNewDiscount(await get(Invoice,linkedInvoiceId || String(target._id)));
       const details = { ...data } as Record<string, unknown>;
+      if (commissionPeriods && op === 'updateInvoice' && (data as any).issuedOn) details.commissionPeriods = commissionPeriods;
       // Deprecated input fields are accepted for old clients/idempotency fingerprints only.
       // Do not describe ignored line assignments as applied in a new operation's audit.
       delete details.lineAllocations;

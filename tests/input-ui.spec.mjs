@@ -359,6 +359,23 @@ for(const variant of ['debt','missing','paid','stale-paid'])test(`invoice deadli
  if(variant==='missing'||variant==='paid')await expect(dialog.getByText(/^Hạn thanh toán:/)).toHaveCount(0);
 });
 
+test('invoice correction date: correctionOnly form prefills, submits, and previews issue date without unlocking totals',async({page})=>{
+ await page.goto('/invoice-adjustment-date');
+ const date=page.getByLabel('Ngày hóa đơn',{exact:true});
+ await expect(date).toHaveValue('2026-11-05');
+ await date.fill('2026-11-04');
+ await expect(page.getByLabel('Tổng tiền sau sửa (VNĐ)',{exact:true})).toHaveCount(0);
+ await page.getByLabel('Lý do',{exact:true}).fill('Ngày hóa đơn nhập sai');
+ await page.getByRole('button',{name:'Xem trước đính chính',exact:true}).click();
+ await page.waitForFunction(()=>window.__invoiceAdjustmentRequests?.length===1);
+ const request=await page.evaluate(()=>window.__invoiceAdjustmentRequests[0]);
+ expect(request.action).toBe('previewInvoiceAdjustment');
+ expect(request.data.issuedOn).toBe('2026-11-04');
+ const dateRow=page.getByRole('row').filter({hasText:'Ngày hóa đơn'});
+ await expect(dateRow).toContainText('5/11/2026');
+ await expect(dateRow).toContainText('4/11/2026');
+});
+
 async function repeatedCart(page,count){
  await page.goto('/repeated-services');
  await page.getByRole('button',{name:/Nhóm QA.*1 dịch vụ/}).click();

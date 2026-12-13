@@ -10,7 +10,7 @@ import {spaDay} from '../src/lib/rules';
 import {cashFlowNet} from '../src/lib/cash-flow';
 const id=()=>String(new mongoose.Types.ObjectId()),spaId=id(),owner=id(),customer=id(),service=id(),tech=id(),tech2=id();
 const actor={id:owner,spaId,name:'Owner',role:'OWNER' as const,cashier:false};
-const clone=(v:any)=>JSON.parse(JSON.stringify(v));let state:Record<string,any[]>={};let tick=Date.now(),fail='';
+const clone=(v:any)=>JSON.parse(JSON.stringify(v));let state:Record<string,any[]>={};let tick=Date.now(),fail='';const tentativeWrites:string[]=[];
 function match(row:any,f:any):boolean{return Object.entries(f).every(([key,value]:any)=>{
   if(key==='$or')return value.some((p:any)=>match(row,p));if(key==='$and')return value.every((p:any)=>match(row,p));
   const actual=row[key];if(value&&typeof value==='object'&&!(value instanceof mongoose.Types.ObjectId)&&!(value instanceof Date))return Object.entries(value).every(([op,v]:any)=>{
@@ -30,15 +30,16 @@ for(const model of allModels){
  (model as any).findOne=(f:any)=>query(doc(name,state[name].find(r=>match(r,f))));
  (model as any).exists=(f:any)=>query(state[name].find(r=>match(r,f))||null);
  (model as any).countDocuments=(f:any)=>query(state[name].filter(r=>match(r,f)).length);
- (model as any).findOneAndUpdate=(f:any,u:any)=>{const row=state[name].find(r=>match(r,f));if(row)for(const [key,value]of Object.entries(u.$inc||{}))row[key]=(row[key]||0)+Number(value);return query(doc(name,row));};
- (model as any).updateMany=async(f:any,u:any,options:any)=>{assert.ok(options.session);for(const row of state[name].filter(r=>match(r,f)))Object.assign(row,u.$set);};
- (model as any).updateOne=async(f:any,u:any,options:any)=>{assert.ok(options.session);if(name==='Invoice'&&u.$set?.createdAt)assert.ok(options.overwriteImmutable);const row=state[name].find(r=>match(r,f));assert.ok(row);Object.assign(row,clone(u.$set));};
+ (model as any).findOneAndUpdate=(f:any,u:any)=>{const row=state[name].find(r=>match(r,f));if(row)for(const [key,value]of Object.entries(u.$inc||{}))row[key]=(row[key]||0)+Number(value);if(name==='Day'&&row)tentativeWrites.push('Day.findOneAndUpdate');return query(doc(name,row));};
+ (model as any).updateMany=async(f:any,u:any,options:any)=>{assert.ok(options.session);const rows=state[name].filter(r=>match(r,f));for(const row of rows)Object.assign(row,u.$set);return {matchedCount:rows.length};};
+ (model as any).updateOne=async(f:any,u:any,options:any)=>{assert.ok(options.session);if(name==='Invoice'&&u.$set?.createdAt)assert.ok(options.overwriteImmutable);if(name==='CashEntry')tentativeWrites.push('CashEntry.updateOne');const row=state[name].find(r=>match(r,f));assert.ok(row);Object.assign(row,clone(u.$set));};
  (model as any).create=async(rows:any[],options:any)=>{assert.ok(options.session);if(fail===name)throw Error('INJECTED_'+name);const result=[];for(const values of rows){const v=new model({...values,createdAt:new Date(++tick),updatedAt:new Date(tick)});await v.validate();const row=clone(v.toObject());state[name].push(row);result.push(doc(name,row));}return result;};
 }
 (mongoose as any).connect=()=>assert.fail('No database allowed in model doubles');(mongoose.connection as any).readyState=1;
 process.env.MONGODB_URI='mongodb://127.0.0.1:1/spacare_test';
 let queue=Promise.resolve();(mongoose.connection as any).transaction=(fn:any)=>{const result=queue.then(async()=>{const before=clone(state);try{return await fn({fixture:true});}catch(e){state=before;throw e;}});queue=result.catch(()=>{});return result;};
 const add=(model:any,fields:any)=>{const row={_id:id(),spaId,createdAt:new Date(++tick).toISOString(),updatedAt:new Date(tick).toISOString(),...fields};state[model.modelName].push(row);return row;};
+const addSchemaValid=async(model:any,fields:any)=>{const row=new model({_id:id(),spaId,createdAt:new Date(++tick),updatedAt:new Date(tick),...fields});await row.validate();const value=clone(row.toObject());state[model.modelName].push(value);return value;};
 add(Control,{revision:0});add(User,{_id:owner,name:'Owner',role:'OWNER',active:true});add(User,{_id:tech,name:'Technician',role:'STAFF',active:true,cashier:true});
 add(User,{_id:tech2,name:'Technician 2',role:'STAFF',active:true,cashier:true});
 add(Customer,{_id:customer,name:'Customer'});add(Service,{_id:service,name:'Service',active:true,commission:10000});add(Day,{day:spaDay(),status:'OPEN'});
@@ -170,6 +171,126 @@ assert.equal(state.Payroll.find(r=>r._id===draft._id).serviceCommissionTotal,0);
 assert.equal(state.Payroll.find(r=>r._id===draftTarget._id).serviceCommissionTotal,20000);
 assert.equal(state.Payroll.find(r=>r._id===draft._id).needsRecalculation,false);
 assert.equal(state.Payroll.find(r=>r._id===draftTarget._id).needsRecalculation,false);
+// Both payroll write paths reject ambiguous legacy snapshot membership instead
+// of silently filtering the invoice-line commission out of the draft.
+const ambiguousStaff=add(User,{name:'Ambiguous payroll staff',role:'STAFF',active:true,baseSalary:0});
+const ambiguousMonth=spaDay().slice(0,7);
+const ambiguousLedger=add(InvoiceLineCommission,{invoiceId:id(),lineId:id(),staffId:ambiguousStaff._id,staffName:ambiguousStaff.name,serviceId:service,customerId:customer,amount:10000,earnedAt:new Date().toISOString(),sourceType:'INVOICE_LINE',sourceId:id(),payrollId:undefined});
+const ambiguousPayrollA=add(Payroll,{staffId:ambiguousStaff._id,month:ambiguousMonth,status:'PAID',invoiceLineCommissionIds:[ambiguousLedger._id]});
+const ambiguousPayrollB=add(Payroll,{staffId:ambiguousStaff._id,month:ambiguousMonth,status:'APPROVED',invoiceLineCommissionIds:[ambiguousLedger._id]});
+ambiguousLedger.payrollId=ambiguousPayrollA._id;
+let beforeAmbiguousPayroll=clone(state);
+await assert.rejects(call('savePayroll',{staffId:ambiguousStaff._id,month:ambiguousMonth,baseSalary:0}),error=>(error as any).status===409);
+assert.deepEqual(state,beforeAmbiguousPayroll,'savePayroll rejects ambiguous membership without persisting a partial draft');
+const ambiguousDraft=add(Payroll,{staffId:ambiguousStaff._id,month:ambiguousMonth,status:'DRAFT',baseSalary:0,total:0,commissionTotal:0,commissionIds:[],invoiceLineCommissionIds:[],saleCommissionIds:[],sharedSaleCommissionIds:[]});
+beforeAmbiguousPayroll=clone(state);
+await assert.rejects(call('approvePayroll',{id:ambiguousDraft._id,expectedTotal:0}),error=>(error as any).status===409);
+assert.deepEqual(state,beforeAmbiguousPayroll,'approvePayroll rejects ambiguous membership without changing draft or ledgers');
+state.InvoiceLineCommission=state.InvoiceLineCommission.filter(row=>row._id!==ambiguousLedger._id);
+state.Payroll=state.Payroll.filter(row=>![ambiguousPayrollA._id,ambiguousPayrollB._id,ambiguousDraft._id].includes(row._id));
+const additionalLedgerSpecs=[
+  {name:'Commission',model:Commission,snapshotField:'commissionIds',ledgerType:'commission',invoiceKind:'SERVICE',ledgerFields:(base:any)=>({...base,category:'SERVICE',sourceType:'INVOICE'})},
+  {name:'SaleCommission',model:SaleCommission,snapshotField:'saleCommissionIds',ledgerType:'saleCommission',invoiceKind:'PACKAGE',ledgerFields:(base:any)=>({...base,category:'PACKAGE_SALE',sourceType:'PACKAGE_PAYMENT'})},
+  {name:'SharedSaleCommission',model:SharedSaleCommission,snapshotField:'sharedSaleCommissionIds',ledgerType:'sharedSaleCommission',invoiceKind:'PACKAGE',ledgerFields:(base:any)=>({...base,category:'PACKAGE_SALE',sharedSale:true,shareCount:2,sourceType:'PACKAGE_PAYMENT'})},
+];
+const addPayrollSnapshot=async(fields:any)=>addSchemaValid(Payroll,{
+  staffName:'Payroll fixture staff',baseSalary:0,commissionTotal:0,commissionCount:0,carryoverCount:0,
+  serviceCommissionTotal:0,saleCommissionTotal:0,bonus:0,deductions:0,advance:0,total:0,
+  commissionIds:[],invoiceLineCommissionIds:[],saleCommissionIds:[],sharedSaleCommissionIds:[],...fields,
+});
+for(const spec of additionalLedgerSpecs){
+  for(const ambiguity of ['duplicate','payrollId-mismatch'] as const){
+      const staffId=id(),month=spaDay().slice(0,7),draftId=id(),ledgerId=id();
+      add(User,{_id:staffId,name:`${spec.name} ${ambiguity}`,role:'STAFF',active:true,baseSalary:0});
+      const invoice=await addSchemaValid(Invoice,{customerId:customer,serviceId:service,kind:spec.invoiceKind,description:`${spec.name} snapshot membership`,total:100000,paid:0,status:'OPEN'});
+      const ledgerBase={_id:ledgerId,spaId,staffId,staffName:`${spec.name} fixture staff`,serviceId:service,serviceName:'Service',customerId:customer,invoiceId:invoice._id,sourceId:id(),amount:7000,earnedAt:new Date(`${month}-15T05:00:00.000Z`),payrollId:draftId};
+      const ledger=await addSchemaValid(spec.model,spec.ledgerFields(ledgerBase));
+      const draft=await addPayrollSnapshot({_id:draftId,staffId,month,status:'DRAFT',[spec.snapshotField]:[ledger._id]});
+      const foreignStaffA=id(),foreignStaffB=id();
+      add(User,{_id:foreignStaffA,name:'Snapshot A owner',role:'STAFF',active:true});
+      add(User,{_id:foreignStaffB,name:'Snapshot B owner',role:'STAFF',active:true});
+      const conflictingSnapshot=await addPayrollSnapshot({_id:id(),staffId:foreignStaffA,month,status:'PAID',[spec.snapshotField]:[ledger._id]});
+      const closedSnapshots=[conflictingSnapshot];
+      if(ambiguity==='duplicate')closedSnapshots.push(await addPayrollSnapshot({_id:id(),staffId:foreignStaffB,month,status:'APPROVED',[spec.snapshotField]:[ledger._id]}));
+      const relevantState=()=>clone({ledgers:state[spec.model.modelName],invoices:state.Invoice,payrolls:state.Payroll,audits:state.Audit,idempotency:state.Idempotency,control:state.Control});
+      const beforeSave=relevantState();
+      await assert.rejects(call('savePayroll',{
+        id:String(draft._id),staffId,month,baseSalary:0,
+      }),error=>(error as any).status===409,`${spec.name} ${ambiguity}: savePayroll must fail closed`);
+      assert.deepEqual(relevantState(),beforeSave,`${spec.name} ${ambiguity}: savePayroll rejection must not mutate snapshots, ledger, payroll, audit, idempotency, or Control`);
+      const beforeApprove=relevantState();
+      await assert.rejects(call('approvePayroll',{id:String(draft._id),expectedTotal:draft.total}),error=>(error as any).status===409,`${spec.name} ${ambiguity}: approvePayroll must fail closed`);
+      assert.deepEqual(relevantState(),beforeApprove,`${spec.name} ${ambiguity}: approvePayroll rejection must not mutate snapshots, ledger, payroll, audit, idempotency, or Control`);
+      state[spec.model.modelName]=state[spec.model.modelName].filter(row=>row._id!==ledger._id);
+      state.Payroll=state.Payroll.filter(row=>![draft._id,...closedSnapshots.map(row=>row._id)].includes(row._id));
+      state.Invoice=state.Invoice.filter(row=>row._id!==invoice._id);
+      state.User=state.User.filter(row=>![staffId,foreignStaffA,foreignStaffB].includes(row._id));
+  }
+}
+const normalPayrollStaff=add(User,{name:'Normal payroll staff',role:'STAFF',active:true,baseSalary:0});
+const normalInvoice=add(Invoice,{customerId:customer,kind:'SERVICE',description:'Payroll membership',total:50000,paid:0,status:'OPEN'});
+const normalMonth=ambiguousMonth,settledLineMonth='2026-11';
+const settledLine=add(InvoiceLineCommission,{invoiceId:normalInvoice._id,lineId:id(),staffId:normalPayrollStaff._id,staffName:normalPayrollStaff.name,serviceId:service,serviceName:'Service',customerId:customer,amount:4000,earnedAt:new Date(settledLineMonth+'-15T05:00:00.000Z').toISOString(),sourceType:'INVOICE_LINE',sourceId:id()});
+const settledLinePayroll=add(Payroll,{staffId:normalPayrollStaff._id,month:settledLineMonth,status:'PAID',invoiceLineCommissionIds:[settledLine._id]});settledLine.payrollId=settledLinePayroll._id;
+const openLine=add(InvoiceLineCommission,{invoiceId:normalInvoice._id,lineId:id(),staffId:normalPayrollStaff._id,staffName:normalPayrollStaff.name,serviceId:service,serviceName:'Service',customerId:customer,amount:6000,earnedAt:new Date().toISOString(),sourceType:'INVOICE_LINE',sourceId:id()});
+const normalDraftResult=await call('savePayroll',{staffId:normalPayrollStaff._id,month:normalMonth,baseSalary:0});
+const normalDraft=state.Payroll.find(row=>row._id===normalDraftResult.id);
+assert.deepEqual(normalDraft.invoiceLineCommissionIds.map(String),[String(openLine._id)],'payroll saves all open commissions and excludes a valid settled ledger exactly once');
+const beforeStaleApproval=clone(state);
+await assert.rejects(call('approvePayroll',{id:normalDraft._id,expectedTotal:normalDraft.total-1}),/Số tiền đã thay đổi/i,
+  'a consistent open/settled ledger set must reach the owner-confirmed amount guard');
+assert.deepEqual(state,beforeStaleApproval,'a stale expected payroll amount must not mutate the draft or commission ownership');
+await call('approvePayroll',{id:normalDraft._id,expectedTotal:normalDraft.total});
+assert.equal(state.InvoiceLineCommission.find(row=>row._id===openLine._id).payrollId,normalDraft._id);
+assert.equal(state.InvoiceLineCommission.find(row=>row._id===settledLine._id).payrollId,settledLinePayroll._id);
+const previousPayrollMonth=spaDay(new Date(Date.now()-35*86400000)).slice(0,7);
+for(const spec of additionalLedgerSpecs){
+  const staffId=id(),previousInvoice=await addSchemaValid(Invoice,{customerId:customer,serviceId:service,kind:spec.invoiceKind,description:`${spec.name} prior settled source`,total:50000,paid:0,status:'OPEN'});
+  const currentInvoice=await addSchemaValid(Invoice,{customerId:customer,serviceId:service,kind:spec.invoiceKind,description:`${spec.name} current open source`,total:50000,paid:0,status:'OPEN'});
+  add(User,{_id:staffId,name:`${spec.name} regular payroll`,role:'STAFF',active:true,baseSalary:0});
+  const settledPayrollId=id(),settledLedgerId=id();
+  const settledLedger=await addSchemaValid(spec.model,spec.ledgerFields({_id:settledLedgerId,spaId,staffId,staffName:`${spec.name} regular payroll`,serviceId:service,serviceName:'Service',customerId:customer,invoiceId:previousInvoice._id,sourceId:id(),amount:4000,earnedAt:new Date(`${previousPayrollMonth}-15T05:00:00.000Z`),payrollId:settledPayrollId}));
+  const settledPayroll=await addPayrollSnapshot({_id:settledPayrollId,staffId,month:previousPayrollMonth,status:'PAID',paidBy:owner,paidAt:new Date(),[spec.snapshotField]:[settledLedger._id]});
+  const settledLedgerBefore=clone(settledLedger),settledPayrollBefore=clone(settledPayroll);
+  const openLedger=await addSchemaValid(spec.model,spec.ledgerFields({_id:id(),spaId,staffId,staffName:`${spec.name} regular payroll`,serviceId:service,serviceName:'Service',customerId:customer,invoiceId:currentInvoice._id,sourceId:id(),amount:6000,earnedAt:new Date(),payrollId:undefined}));
+  const saved=await call('savePayroll',{staffId,month:spaDay().slice(0,7),baseSalary:0});
+  const draftRow=state.Payroll.find(row=>row._id===saved.id);
+  assert.deepEqual(draftRow[spec.snapshotField].map(String),[String(openLedger._id)],`${spec.name}: save includes open ID once and excludes prior settled ID`);
+  assert.equal(draftRow.commissionCount,1,`${spec.name}: save counts only the open ledger`);
+  assert.equal(draftRow.commissionTotal,6000,`${spec.name}: save totals only the open ledger`);
+  const isSaleLedger=spec.name!=='Commission';
+  assert.equal(draftRow.serviceCommissionTotal,isSaleLedger?0:6000,`${spec.name}: save places the open amount in the correct service/sale total`);
+  assert.equal(draftRow.saleCommissionTotal,isSaleLedger?6000:0,`${spec.name}: save does not duplicate the open amount across totals`);
+  assert.deepEqual(state[spec.model.modelName].find(row=>row._id===settledLedger._id),settledLedgerBefore,`${spec.name}: save preserves settled ledger`);
+  assert.deepEqual(state.Payroll.find(row=>row._id===settledPayroll._id),settledPayrollBefore,`${spec.name}: save preserves closed snapshot`);
+  await call('approvePayroll',{id:String(draftRow._id),expectedTotal:draftRow.total});
+  assert.equal(state[spec.model.modelName].find(row=>row._id===openLedger._id).payrollId,draftRow._id,`${spec.name}: approve attaches the open ledger once`);
+  assert.deepEqual(state[spec.model.modelName].find(row=>row._id===settledLedger._id),settledLedgerBefore,`${spec.name}: approve leaves settled ledger unchanged`);
+  assert.deepEqual(state.Payroll.find(row=>row._id===settledPayroll._id),settledPayrollBefore,`${spec.name}: approve leaves closed snapshot unchanged`);
+  state[spec.model.modelName]=state[spec.model.modelName].filter(row=>![settledLedger._id,openLedger._id].includes(row._id));
+  state.Payroll=state.Payroll.filter(row=>![settledPayroll._id,draftRow._id].includes(row._id));
+  state.Invoice=state.Invoice.filter(row=>![previousInvoice._id,currentInvoice._id].includes(row._id));
+  state.User=state.User.filter(row=>row._id!==staffId);
+}
+// Cross-month settled rejection happens before tentative receipt/day writes.
+const previousBusinessDay='2026-11-15',newBusinessDay=spaDay();
+const hadNewBusinessDay=state.Day.some(row=>row.day===newBusinessDay);
+const priorMonthInvoice=add(Invoice,{customerId:customer,kind:'SERVICE',description:'Settled correction guard',total:50000,paid:50000,status:'PAID',createdAt:new Date(previousBusinessDay+'T05:00:00.000Z').toISOString()});
+const priorMonthReceipt=add(CashEntry,{customerId:customer,amount:50000,day:previousBusinessDay,method:'CASH',direction:'IN',kind:'PAYMENT',reversed:false});
+const priorMonthPayment=add(Payment,{invoiceId:priorMonthInvoice._id,amount:50000,receiptId:priorMonthReceipt._id,reversed:false});
+const priorMonthCommission=add(Commission,{invoiceId:priorMonthInvoice._id,staffId:tech,staffName:'Technician',amount:5000,earnedAt:new Date(previousBusinessDay+'T05:00:00.000Z').toISOString()});
+const priorMonthPayroll=add(Payroll,{staffId:tech,month:'2026-11',status:'PAID',commissionIds:[priorMonthCommission._id]});priorMonthCommission.payrollId=priorMonthPayroll._id;
+add(Day,{day:previousBusinessDay,status:'OPEN',revision:0});if(newBusinessDay!==previousBusinessDay)add(Day,{day:newBusinessDay,status:'OPEN',revision:0});
+const beforeRejectedDateMove=clone(state);tentativeWrites.length=0;
+await assert.rejects(call('correctInvoiceDate',{id:priorMonthInvoice._id,expectedUpdatedAt:priorMonthInvoice.updatedAt,issuedOn:newBusinessDay,adjustPaymentDates:true,reason:'Move settled date'}),error=>(error as any).status===409);
+assert.deepEqual(tentativeWrites,[],'settled cross-month rejection precedes Day/CashEntry writes');
+assert.deepEqual(state,beforeRejectedDateMove,'rejected correction has no persisted mutations');
+state.Invoice=state.Invoice.filter(row=>row._id!==priorMonthInvoice._id);
+state.Payment=state.Payment.filter(row=>row._id!==priorMonthPayment._id);
+state.CashEntry=state.CashEntry.filter(row=>row._id!==priorMonthReceipt._id);
+state.Commission=state.Commission.filter(row=>row._id!==priorMonthCommission._id);
+state.Payroll=state.Payroll.filter(row=>row._id!==priorMonthPayroll._id);
+state.Day=state.Day.filter(row=>row.day!==previousBusinessDay && (hadNewBusinessDay || row.day!==newBusinessDay));
 const locked=unpaid(),lockedLine=current(locked).serviceItems[0];current(locked).performedAt=new Date().toISOString();
 const ledger=add(InvoiceLineCommission,{invoiceId:locked._id,lineId:lockedLine.lineId,staffId:tech,staffName:'Tech',serviceId:service,amount:10000,customerId:customer,earnedAt:new Date().toISOString(),sourceType:'INVOICE_LINE',sourceId:lockedLine.lineId});
 const payroll=add(Payroll,{staffId:tech,status:'PAID',month:spaDay().slice(0,7),invoiceLineCommissionIds:[ledger._id]});ledger.payrollId=payroll._id;
@@ -324,4 +445,22 @@ assert.ok(multiCompensations.every(r=>r.originalLedgerIds.includes(multiRoots[1]
 const multiAudit=state.Audit.find(r=>r.action==='correctInvoice'&&r.targetId===multi._id);
 assert.equal(multiAudit.actorId,owner);assert.ok(multiAudit.createdAt);assert.equal(multiAudit.details.reason,req.data.reason);
 assert.equal(multiAudit.details.before.serviceItems[1].performerId,multiTech._id);assert.equal(multiAudit.details.after.serviceItems[1].performerId,multiTarget._id);
+// Content-only invoice updates must not normalize an open commission timestamp
+// to the invoice date; period movement is reserved for an actual date change.
+const contentOnlyBill=add(Invoice,{customerId:customer,serviceId:service,kind:'SERVICE',description:'Original invoice',total:300000,paid:0,status:'OPEN'});
+const contentOnlyBusinessTimestamp=new Date(`${spaDay(new Date(current(contentOnlyBill).createdAt))}T12:00:00+07:00`);
+const contentOnlyLedger=add(Commission,{invoiceId:contentOnlyBill._id,staffId:tech,staffName:'Technician',serviceId:service,amount:10000,
+ earnedAt:new Date(contentOnlyBusinessTimestamp.getTime()+1000).toISOString(),sourceType:'INVOICE',sourceId:contentOnlyBill._id});
+const contentOnlyLedgerBefore=clone(contentOnlyLedger);
+const contentOnlyInvoice=current(contentOnlyBill);
+assert.notEqual(new Date(contentOnlyLedgerBefore.earnedAt).getTime(),contentOnlyBusinessTimestamp.getTime(),
+ 'fixture commission timestamp differs from the exact Vietnam business-date timestamp');
+await call('updateInvoice',{id:contentOnlyBill._id,expectedUpdatedAt:contentOnlyInvoice.updatedAt,description:'Content-only update',total:contentOnlyBill.total,reason:'Preserve commission business date'});
+assert.deepEqual(state.Commission.find(row=>row._id===contentOnlyLedger._id),contentOnlyLedgerBefore,
+ 'content-only update leaves an open commission with a noncanonical timestamp unchanged');
+const contentOnlyAudit=state.Audit.find(row=>row.action==='updateInvoice'&&String(row.targetId)===String(contentOnlyBill._id));
+assert.ok(contentOnlyAudit);
+assert.equal(contentOnlyAudit.details.commissionPeriods,undefined,'audit does not claim a commission period reconciliation when no invoice date changed');
+assert.deepEqual(contentOnlyAudit.details.commissionLedgers.before,contentOnlyAudit.details.commissionLedgers.after,
+ 'audit snapshots confirm no commission mutation occurred');
 console.log('Invoice content fixture passed: no-op, fields, sources, used/settled locks, stock, rights, rollback, retry, legacy preview and repeated per-line technician corrections.');

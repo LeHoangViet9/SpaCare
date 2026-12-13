@@ -6,6 +6,7 @@ import MoneyInput from '../src/components/money-input';
 import ValidatedForm from '../src/components/validated-form';
 import {parseMoney} from '../src/lib/currency';
 import InvoiceDetail from '../src/components/invoice-detail';
+import InvoiceAdjustmentDialog from '../src/components/invoice-adjustment';
 import Cashier from '../src/components/cashier';
 import PlatformSpas from '../src/components/platform-spas';
 const id='a'.repeat(24), customer='b'.repeat(24),service='c'.repeat(24);
@@ -30,6 +31,14 @@ const detailFixture = {
 };
 const paymentInvoice = {_id:id,code:'HD000124',customerId:customer,kind:'SERVICE',description:'Hóa đơn thanh toán thử',total:1500000,paid:0,createdAt:'2026-11-05T05:00:00Z'};
 fixture.invoices = [paymentInvoice]; fixture.pages.invoices = {rows:[paymentInvoice],total:1,page:1,pageSize:10};
+const correctionClient={customerId:customer,description:'Hóa đơn đã thực hiện',dueDate:null,promotion:'',consultantId:null,participantIds:[],
+ serviceItems:[{key:'service-line',sourceIndex:0,serviceId:service,total:1500000,performerId:id}],productItems:[],packageItems:[]};
+const correctionEditContext={client:correctionClient,source:{serviceItems:[{lineId:'service-line',serviceId:service,name:'Chăm sóc da',total:1500000,performerId:id}],productItems:[],packageItems:[],treatmentSessions:[]},
+ catalogs:{staff:fixture.staff,services:fixture.services,products:[],packageTemplates:[],customers:fixture.customers},
+ locks:{correctionOnly:true,metadata:'Chỉ đính chính dịch vụ hoặc kỹ thuật viên đã thực hiện.',services:[{correctionOnly:true,identity:'',price:'Đính chính không thay đổi giá dịch vụ.'}],packages:[],products:'',customer:'Giữ nguyên khách hàng.',consultant:'',participants:'',promotion:'',addService:'',addPackage:'',treatmentSessions:''},
+ references:{gifts:[],giftCards:[]}};
+const correctionInvoice={_id:id,description:correctionClient.description,total:1500000,paid:1500000,status:'PAID',updatedAt:'2026-11-06T00:00:00.000Z',createdAt:'2026-11-05T05:00:00.000Z',customerName:'Nguyễn Ánh',editContext:correctionEditContext};
+function InvoiceCorrectionDateHarness(){return <InvoiceAdjustmentDialog invoice={correctionInvoice} mode="CORRECT" onChanged={()=>{}} onClose={()=>{}}/>;}
 function PaymentHarness() {
  const [saved,setSaved] = React.useState('');
  const options = new URLSearchParams(location.search);
@@ -101,6 +110,7 @@ function invoiceDeadlineDetail(){
 }
 (window as any).__programRequests=0;
 (window as any).__invoiceRequests=[];
+(window as any).__invoiceAdjustmentRequests=[];
 (window as any).__cashCardRequests=[];
 const cleanupPreview = new URLSearchParams(location.search).has('cleanupPreview');
 const platformRows:any[]=new URLSearchParams(location.search).has('platformEmpty')?[]:[{id:'1'.repeat(24),name:'Synthetic Spa Alpha',slug:'synthetic-alpha',active:true,publicEnabled:false,createdAt:'2026-10-23T00:00:00.000Z',owners:[{id:'2'.repeat(24),name:'Synthetic Owner Alpha',email:'alpha@example.test',phone:'',active:true,updatedAt:'2026-10-23T00:00:00.000Z'}]}];
@@ -111,6 +121,12 @@ let platformImportCount=0,platformImportPreview:any=null;
 let platformFailures=new URLSearchParams(location.search).has('platformFailure')?1:0;
 window.fetch=async(input:any,options:any)=>{
  await new Promise(resolve=>setTimeout(resolve,35));
+ if(String(input)==='/api/operations'&&options?.method==='POST'){
+  const command=JSON.parse(options.body);(window as any).__invoiceAdjustmentRequests.push(command);
+  const before={createdAt:correctionInvoice.createdAt,total:correctionInvoice.total,paid:correctionInvoice.paid,adjustmentCredit:0,description:correctionInvoice.description};
+  const after={...before,createdAt:new Date(command.data.issuedOn+'T12:00:00+07:00').toISOString()};
+  return Response.json({before,after,reconciliation:{commissionChanges:[],commissionMonths:{},balance:{depositReturn:0,cardReturn:0}},previewToken:'preview-date-token',delta:0,changedFields:['createdAt'],noChanges:false});
+ }
  if(String(input).startsWith('/api/platform/overview'))return Response.json({stats:{total:platformRows.length,active:platformRows.filter(s=>s.active).length,suspended:platformRows.filter(s=>!s.active).length,publicEnabled:platformRows.filter(s=>s.active&&s.publicEnabled).length},activity:[]});
  if(/\/api\/platform\/spas\/[a-f\d]{24}\/imports/.test(String(input))){
   const mode=options.body.get('mode');(window as any).__platformImportRequests.push({url:String(input),mode});
@@ -183,4 +199,4 @@ window.fetch=async(input:any,options:any)=>{
  return new Response(JSON.stringify(String(input).startsWith('/api/cash-cards')?{cards:[],uses:[],total:0,useTotal:0}:String(input).startsWith('/api/invoices/')?invoiceDeadlineDetail():String(input).includes('/api/workspace')?fixture:{customers:fixture.customers,total:1,page:1}),{status:200,headers:{'Content-Type':'application/json'}});
 };
 function Harness(){const [saved,setSaved]=React.useState('');return <><Workspace/><aside id="money-test" style={{margin:20,padding:20,background:'white'}}><h2>Kiểm thử tiền</h2><ValidatedForm onSubmit={e=>{e.preventDefault();setSaved(String(parseMoney(String(new FormData(e.currentTarget).get('amount')))));}}><label>Số tiền<MoneyInput name="amount" required/></label><label>Ghi chú<textarea name="note"/></label><button>Lưu tiền kiểm thử</button></ValidatedForm><output id="saved-money">{saved}</output><p>Dữ liệu minh họa trong bộ nhớ, không kết nối database.</p></aside></>;}
-createRoot(document.getElementById('root')!).render(location.pathname === '/line-edit' ? <LineEditHarness/> : location.pathname.startsWith('/platform') ? <PlatformSpas selectedSpaId={location.pathname.split('/')[3]}/> : location.pathname === '/pre-service' ? <AdvanceInvoiceHarness/> : location.pathname === '/repeated-services' ? <RepeatedServiceHarness/> : location.pathname === '/split-payment' ? <PaymentHarness/> : location.pathname === '/invoice-detail' ? <InvoiceDetail record={{kind:'invoice',id}} onClose={()=>{}} onInvoice={()=>{}} onEdit={()=>{}}/> : <Harness/>);
+createRoot(document.getElementById('root')!).render(location.pathname === '/line-edit' ? <LineEditHarness/> : location.pathname.startsWith('/platform') ? <PlatformSpas selectedSpaId={location.pathname.split('/')[3]}/> : location.pathname === '/pre-service' ? <AdvanceInvoiceHarness/> : location.pathname === '/repeated-services' ? <RepeatedServiceHarness/> : location.pathname === '/split-payment' ? <PaymentHarness/> : location.pathname === '/invoice-adjustment-date' ? <InvoiceCorrectionDateHarness/> : location.pathname === '/invoice-detail' ? <InvoiceDetail record={{kind:'invoice',id}} onClose={()=>{}} onInvoice={()=>{}} onEdit={()=>{}}/> : <Harness/>);

@@ -155,7 +155,7 @@ CONFIRMED: chỉ OWNER sửa qua Xử lý hóa đơn → Sửa hóa đơn; bỏ 
 
 CONFIRMED: chỉ đổi KTV giữ nguyên total/paid/công nợ, Payment/CashEntry và ngày thu. Sửa dịch vụ/giá đủ điều kiện theo BR-INV-CONTENT-001 và cơ chế điều chỉnh hiện có; không tự nhận hoặc trả tiền. Giữ active OWNER/cùng spa, trạng thái, đối soát, preview token/phiên bản, transaction tuần tự và idempotency. Không ghi đè lương APPROVED/PAID; bù hoa hồng và đánh dấu nháp cần tính lại theo quy tắc hiện có.
 
-PROPOSED kỹ thuật giữ nguyên: cùng InvoiceAdjustmentDialog gọi previewInvoiceAdjustment/applyInvoiceAdjustment; không gọi nối tiếp hai mutation để gộp UI. correctionOnly vẫn chỉ sửa danh tính dòng đã làm, không đổi giá/tổng/ngày/khoản thu cùng lần; technicianOnly của buổi gói giữ dịch vụ/quyền lợi/chữ ký/thời điểm. Dòng chưa thực hiện đủ điều kiện vẫn sửa giá/nội dung như trước. Các giới hạn nguồn/lịch/phân bổ/lương chốt không được nới chỉ vì bỏ nút. serviceCorrections bổ sung lineNumber để đối chiếu đúng lượt trùng dịch vụ; lineId/sourceIndex vẫn là nguồn xác định, không ghép theo tên hay serviceId.
+PROPOSED kỹ thuật: cùng InvoiceAdjustmentDialog gọi previewInvoiceAdjustment/applyInvoiceAdjustment; không gọi nối tiếp hai mutation để gộp UI. `correctionOnly` tiếp tục khóa giá/tổng/khoản thu nhưng vẫn cho sửa riêng ngày hóa đơn theo BRD ngày 11/12/2026. Nếu request đồng thời có `serviceCorrections` thực sự và ngày khác ngày gốc, backend hiện trả 409; không nới giới hạn này vì điều chỉnh KTV và chuyển kỳ hoa hồng cần được đối soát riêng. `technicianOnly` của buổi gói giữ dịch vụ/quyền lợi/chữ ký/thời điểm. Dòng chưa thực hiện đủ điều kiện vẫn sửa giá/nội dung như trước. Các giới hạn nguồn/lịch/phân bổ/lương chốt không được nới. serviceCorrections bổ sung lineNumber để đối chiếu đúng lượt trùng dịch vụ; lineId/sourceIndex vẫn là nguồn xác định, không ghép theo tên hay serviceId.
 
 ## BR-CASH-METHOD-001 — Báo cáo và xem trước chốt sổ theo phương thức — 09/11/2026
 
@@ -241,7 +241,7 @@ Tùy chọn `correctInvoiceDate.adjustPaymentDates` được xác nhận trướ
 
 CONFIRMED theo yêu cầu mới nhất 07/11/2026: Sửa hóa đơn chỉ thay ngày và tổng tiền theo guard hiện có; nội dung gốc hiển thị chỉ đọc, không sửa mô tả hoặc dòng hàng hóa/dịch vụ, số lượng, người thực hiện hay quyền lợi gói. Giữ lý do và đối chiếu trước/sau. Chi tiết bỏ nút Sửa ngày riêng. Hủy chưa thu và vô hiệu hóa nhập nhầm dùng chung Vô hiệu hóa hóa đơn, chưa thu thì bỏ công nợ, đã thu thì ghi chứng từ/nguồn điều chỉnh; không xem là đã hoàn tiền. Đảo giao dịch ở sổ tiền vẫn riêng, theo quyền/guard cũ (nguồn trên hóa đơn đã financialRevision vẫn bị chặn đảo cũ để tránh lệch số dư), không dùng vô hiệu hóa làm thay thế. Đổi tư vấn giữ riêng vì chỉ hỗ trợ V1 một khoản trực tiếp đủ, chưa hoàn/đảo, chưa chốt hoa hồng; chưa gộp an toàn cùng thay giá/ngày.
 
-PROPOSED kỹ thuật đã triển khai: issuedOn chỉ cho CORRECT, ngày lịch thực không tương lai. Khi đổi ngày, ngày cũ/mới không được CLOSED; không đổi ngày thì không cần mở lại sổ cũ chỉ để sửa tổng. Nội dung hóa đơn và mọi dòng nguồn chỉ đọc; strict schema không nhận description hoặc trường dòng/performer/quyền lợi. Lưu createdAt hiện hành/recordedAt nguồn và trước sau trong InvoiceAdjustment/Audit; không đổi CashEntry.day, Payment, performedAt hoặc earnedAt. Modal dùng cờ đọc có scope từ backend: kho từ sản phẩm/phiếu xuất, gói từ gói bán trực tiếp, quà từ hóa đơn/thẻ tặng. Gói chỉ tặng kèm thuộc giftHandling, không đòi entitlementHandling lần nữa. Ẩn UI không miễn kiểm tra nguồn/phiên bản/transaction tại backend. Nút Vô hiệu hóa lần đầu chạy preview; xác nhận lần tiếp mới apply, vẫn đủ lý do/đối soát/audit/idempotency. Giữ tất cả quy tắc gói đã dùng và xác nhận mức quyền lợi dưới đã dùng ở BR-TRT-EDIT-001.
+PROPOSED kỹ thuật đã triển khai: issuedOn chỉ cho CORRECT, ngày lịch thực không tương lai. Khi đổi ngày, ngày cũ/mới không được CLOSED; không đổi ngày thì không cần mở lại sổ cũ chỉ để sửa tổng. Nội dung hóa đơn và mọi dòng nguồn chỉ đọc; strict schema không nhận description hoặc trường dòng/performer/quyền lợi. Lưu createdAt hiện hành/recordedAt nguồn và trước sau trong InvoiceAdjustment/Audit; không đổi CashEntry.day, Payment hoặc performedAt. **Quy tắc cũ tại mục này rằng không đổi earnedAt đã được thay thế bởi BR-INVOICE-BUSINESS-PERIOD-001: khi OWNER đổi ngày nghiệp vụ hóa đơn, chuyển earnedAt của các commission ledger hiện có, đủ điều kiện và chưa thuộc snapshot payroll đã chốt sang ngày nghiệp vụ mới trong cùng transaction; giữ nguyên amount, beneficiary, ledger identity và attribution. Nếu ledger thuộc snapshot APPROVED/PAID và việc chuyển kỳ làm thay đổi lịch sử đã chốt, từ chối để đối soát riêng. Không tự phát hiện hoặc dựng lại ledger lịch sử bị thiếu.** Modal dùng cờ đọc có scope từ backend: kho từ sản phẩm/phiếu xuất, gói từ gói bán trực tiếp, quà từ hóa đơn/thẻ tặng. Gói chỉ tặng kèm thuộc giftHandling, không đòi entitlementHandling lần nữa. Ẩn UI không miễn kiểm tra nguồn/phiên bản/transaction tại backend. Nút Vô hiệu hóa lần đầu chạy preview; xác nhận lần tiếp mới apply, vẫn đủ lý do/đối soát/audit/idempotency. Giữ tất cả quy tắc gói đã dùng và xác nhận mức quyền lợi dưới đã dùng ở BR-TRT-EDIT-001.
 
 
 ## BR-INV-ADJ-001 — Điều chỉnh/vô hiệu hóa đã thanh toán — 06/11/2026 (ưu tiên mới nhất)
@@ -913,14 +913,15 @@ PROPOSED kỹ thuật: sellPackage.gifts đổi thành [{serviceId}] strict, kh�
 CONFIRMED theo yêu cầu người dùng: form sửa hóa đơn bổ sung Ngày hóa đơn,
 điền sẵn ngày hiện có theo giờ Việt Nam. OWNER được sửa ngày khi hóa đơn đủ
 điều kiện sửa hiện hành. Bỏ trống/không gửi giữ nguyên ngày, không lấy ngày hôm nay.
-PROPOSED kỹ thuật: updateInvoice nhận issuedOn? YYYY-MM-DD, kiểm ngày thực,
+PROPOSED kỹ thuật (phần về hoa hồng đã được thay thế bởi BR-INVOICE-BUSINESS-PERIOD-001): updateInvoice nhận issuedOn? YYYY-MM-DD, kiểm ngày thực,
 không tương lai và cả ngày cũ/ngày mới chưa CLOSED. Đổi ngày cập nhật Invoice.createdAt
 về 12:00 Việt Nam; nếu chọn lại cùng ngày giữ giờ cũ. recordedAt giữ thời điểm nhập
 thật (chứng từ cũ thiếu trường này dùng createdAt trước sửa). Không đổi ngày thanh
-toán, hoa hồng, thực hiện hay ngày bắt đầu/hết hạn liệu trình chỉ vì sửa ngày hóa đơn;
-các trường liệu trình vẫn theo form sửa riêng. Giữ transaction, kiểm phiên active,
-cùng spa, OWNER, expectedUpdatedAt, idempotency và audit trước/sau. Không backfill
-hoặc sửa dữ liệu thật; không schema/index mới.
+toán, thực hiện hay ngày bắt đầu/hết hạn liệu trình chỉ vì sửa ngày hóa đơn; hoa hồng
+chưa chốt chuyển kỳ theo ngày nghiệp vụ hóa đơn, còn ledger thuộc snapshot payroll đã
+chốt được bảo vệ theo BR-INVOICE-BUSINESS-PERIOD-001. Các trường liệu trình vẫn theo
+form sửa riêng. Giữ transaction, kiểm phiên active, cùng spa, OWNER, expectedUpdatedAt,
+idempotency và audit trước/sau. Không backfill hoặc sửa dữ liệu thật; không schema/index mới.
 
 ## Lịch hẹn và thu ngân dùng chung lần thực hiện — 26/10/2026
 
@@ -976,10 +977,15 @@ ngày cũ/ngày mới không CLOSED. Cần mở lại ngày đã chốt trước
 yêu cầu ngày mới đã mở sổ vì không ghi dòng tiền. Ngày mới khác ngày cũ dùng 12:00
 Việt Nam cho Invoice.createdAt; cùng ngày giữ giờ cũ. Giữ Invoice.recordedAt; chứng
 từ cũ thiếu trường này dùng createdAt trước đổi làm thời điểm ghi nhận ban đầu.
-Chỉ cập nhật createdAt/recordedAt/updatedAt, không ghi Payment/CashEntry, không đổi
-performedAt, chữ ký/snapshot/digest TreatmentUse, quyền lợi Treatment, Commission,
-ngày bắt đầu/hết hạn gói hay lịch hẹn. Vì thế số liệu hóa đơn theo ngày đổi theo
-ngày mới, còn sổ tiền/hoa hồng/thực hiện vẫn theo thời điểm ghi nhận riêng.
+Chỉ cập nhật createdAt/recordedAt/updatedAt của hóa đơn; không ghi Payment/CashEntry,
+không đổi performedAt, chữ ký/snapshot/digest TreatmentUse, quyền lợi Treatment,
+ngày bắt đầu/hết hạn gói hay lịch hẹn. **Quy tắc cũ tại mục này rằng Commission không
+đổi đã được thay thế bởi BR-INVOICE-BUSINESS-PERIOD-001:** ledger commission đủ điều
+kiện và chưa thuộc snapshot payroll đã chốt chuyển earnedAt theo ngày nghiệp vụ hóa
+đơn trong transaction, giữ nguyên số tiền và attribution. Ledger thuộc snapshot
+APPROVED/PAID được bảo vệ; nếu chuyển kỳ làm đổi lịch sử đã chốt thì từ chối để đối
+soát riêng. Không tự phát hiện hoặc dựng lại ledger lịch sử bị thiếu. Sổ tiền và
+thực hiện vẫn theo ngày riêng của chúng.
 Control transaction, idempotency fingerprint và audit metadata trước/sau cùng lý
 do được giữ. UI có nút Sửa ngày hóa đơn tại danh sách/chi tiết; Sửa hóa đơn trên
 buổi liệu trình/đã thanh toán mở form chỉ gồm ngày và lý do. Không schema/index hay

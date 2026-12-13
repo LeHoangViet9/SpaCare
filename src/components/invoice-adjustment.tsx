@@ -63,7 +63,7 @@ function InvoiceAdjustmentForm({invoice,mode,onClose,onChanged}:DialogProps){
   async function submit(){
     if(lock.current)return;lock.current=true;setBusy(true);setError('');
     const data={id:invoice._id,expectedUpdatedAt:invoice.updatedAt,mode,total:voiding?0:total,reason,
-      ...(!voiding&&!correctionOnly&&issuedOn?{issuedOn}:{}),
+      ...(!voiding&&issuedOn?{issuedOn}:{}),
       ...(!voiding&&content?{content:invoiceContentPatch(invoice.editContext.client,content)}:{}),
       ...(!voiding&&receiptCorrections.length?{paid:revisedPaid,receiptCorrections}:{}),
       ...(voiding&&mistakenPaymentIds.length?{mistakenPaymentIds}:{}),
@@ -88,10 +88,11 @@ function InvoiceAdjustmentForm({invoice,mode,onClose,onChanged}:DialogProps){
           {voiding&&!alreadyCancelled&&(invoice.returnUseCandidates||[]).length>0&&<section aria-label="Hoàn bù lượt liệu trình" className="invoice-receipt-fields"><h3>Lượt liệu trình đã ghi nhận</h3><p>Chỉ chọn lượt có hóa đơn SESSION đã vô hiệu hóa, không có bằng chứng thực hiện, khoản tiền hoặc ledger hoa hồng liên quan. Lượt thiếu dữ liệu hoặc chưa đủ căn cứ sẽ nêu lý do và bị khóa.</p>{invoice.returnUseCandidates.map((row:Row)=><label key={row.id}><input type="checkbox" disabled={!row.eligible} checked={returnUseIds.includes(row.id)} onChange={e=>setReturnUseIds(ids=>e.target.checked?[...ids,row.id]:ids.filter(id=>id!==row.id))}/>{row.packageName||'Liệu trình'} · Buổi {row.sessionNumber||'chưa xác định'} · {row.eligible?'Có thể yêu cầu hoàn bù':row.blockedReason}</label>)}{returnUseIds.length>0&&<label><input type="checkbox" required checked={unperformedConfirmed} onChange={e=>setUnperformedConfirmed(e.target.checked)}/>Tôi xác nhận khách chưa thực hiện dịch vụ này</label>}{returnUseIds.length>0&&<small>Lý do hoàn buổi bắt buộc nhập tại ô Lý do bên dưới.</small>}</section>}
           {!voiding&&<>
             {content&&<InvoiceContentFields context={invoice.editContext} value={content} onChange={updateContent} invoice={invoice} disabled={busy||!!preview}/>}
-            {!correctionOnly&&<div className="invoice-adjustment-fields">
+            <div className="invoice-adjustment-fields">
               <label>Ngày hóa đơn<input type="date" required value={issuedOn} onChange={e=>setIssuedOn(e.target.value)} /></label>
-              <label>Tổng hóa đơn (VNĐ)<input type="number" aria-label="Tổng tiền sau sửa (VNĐ)" name="revisedTotal" value={total} onChange={e=>setTotal(Number(e.target.value))} min={0} max={1_000_000_000_000} step={1} required aria-invalid={invalidMoney(total)||undefined} aria-describedby={invalidMoney(total)?'invoice-total-error':undefined} />{invalidMoney(total)&&<small id="invoice-total-error" role="alert">Số tiền không hợp lệ.</small>}</label>
-            </div>}
+              {!correctionOnly&&<label>Tổng hóa đơn (VNĐ)<input type="number" aria-label="Tổng tiền sau sửa (VNĐ)" name="revisedTotal" value={total} onChange={e=>setTotal(Number(e.target.value))} min={0} max={1_000_000_000_000} step={1} required aria-invalid={invalidMoney(total)||undefined} aria-describedby={invalidMoney(total)?'invoice-total-error':undefined} />{invalidMoney(total)&&<small id="invoice-total-error" role="alert">Số tiền không hợp lệ.</small>}</label>}
+            </div>
+            {correctionOnly&&<small>Ngày hóa đơn có thể chỉnh riêng. Khi đính chính dịch vụ hoặc kỹ thuật viên, giữ nguyên ngày hóa đơn trong lần lưu đó.</small>}
             {!correctionOnly&&<InvoiceReceiptFields original={originalReceipts} edited={editedReceipts} paid={revisedPaid} oldPaid={invoice.paid} total={total} onChange={updateReceipt} />}
           </>}
           {voiding&&!alreadyCancelled&&context.stock&&<label>Hàng đã bán<select required value={stockHandling} onChange={e=>setStock(e.target.value)}><option value="">Chọn cách xử lý hàng</option><option value="KEEP_OUT">Giữ nguyên hàng đã giao</option><option value="RETURN">Xác nhận nhập lại kho</option></select>{stockHandling==='RETURN'&&<small>Tôi xác nhận đã nhận lại hàng hoặc hàng chưa được giao thực tế.</small>}</label>}
