@@ -1,5 +1,13 @@
 # SpaCare — Quy tắc nghiệp vụ
 
+## BR-CASH-OPENING-001 — Điều chỉnh tiền đầu ngày và Tổng quan Chi — 14/12/2026
+
+**CONFIRMED theo yêu cầu mới nhất:** chỉ OWNER được điều chỉnh tiền đầu ngày khi bản ghi `Day` đang `OPEN`; bắt buộc nhập lý do. Ngày `CLOSED` không được sửa trực tiếp: OWNER phải dùng luồng Mở lại sổ hiện hữu. Ngày tương lai và số tiền âm/không nguyên/vượt giới hạn bị từ chối. Điều chỉnh có thể áp dụng cho ngày quá khứ chỉ khi đã được mở lại.
+
+Điều chỉnh chỉ thay `Day.opening`; không tạo, sửa hoặc xóa `CashEntry`, và không ảnh hưởng doanh thu, chi phí, công nợ hay tiền cọc. Số dư ngày mở được tính lại từ opening mới và các dòng tiền hợp lệ hiện có. Lưu before/after, Day ID, actor, thời điểm và lý do trong Audit cùng transaction. Dùng Idempotency-Key và Control transaction hiện có; `expectedOpening` bắt stale update để không ghi đè một điều chỉnh cạnh tranh. Không thêm schema/index/migration.
+
+Tổng quan OWNER hiển thị thẻ **Chi** thay cho **Cọc còn sử dụng**. Giá trị là tổng `CashEntry` OUT hợp lệ trong ngày hiện tại Việt Nam UTC+7, cùng rule loại dòng đã reversed và bút toán đảo liên kết đang dùng bởi sổ quỹ/báo cáo. Không đổi logic đặt cọc.
+
 ## BR-INV-CORRECT-VOID-002 — OWNER xác nhận chỉnh sửa, hủy và hoàn buổi — 08/12/2026
 
 **CONFIRMED theo quyết định OWNER:** chỉ OWNER được CORRECT/VOID; backend xác minh quyền trong phiên và transaction. Form có preview before/after, lý do, tác động tài chính/quyền lợi và lưu actor/thời điểm. CORRECT không tạo phiếu thu từ `paid`, không tự hoàn tiền và không đổi ngày thu/thời điểm nhập. Payroll DRAFT cập nhật theo quy tắc hiện hành; APPROVED/PAID và ledger gốc không bị ghi đè.

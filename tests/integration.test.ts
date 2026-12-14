@@ -394,6 +394,57 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await operate(a,'closeDay',{day:spaDay(),counted:390,expectedPreview:400},key);
       const closed=await Day.findById(day._id);assert.equal(closed!.expected,400);assert.equal(closed!.difference,-10);
     });
+    await t.test('day opening correction is owner-only, audited, idempotent and rejects a competing stale value',async()=>{
+      const spa=await Spa.create({name:'Day opening correction test'});extraSpaIds.push(spa._id);
+      const owner=await User.create({spaId:spa._id,name:'Opening owner',email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role:'OWNER'});
+      const staff=await User.create({spaId:spa._id,name:'Opening staff',email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role:'STAFF'});
+      await Control.create({spaId:spa._id,revision:0});
+      const day=spaDay(), opening=1_241_000;
+      const record=await Day.create({spaId:spa._id,day,opening,status:'OPEN'});
+      const actor:Actor={id:String(owner._id),spaId:String(spa._id),name:owner.name,role:'OWNER',cashier:false};
+      const staffActor:Actor={id:String(staff._id),spaId:String(spa._id),name:staff.name,role:'STAFF',cashier:false};
+      const expense={spaId:spa._id,actorId:owner._id,day,method:'CASH',direction:'OUT',kind:'EXPENSE',amount:5_000};
+      await CashEntry.create(expense);
+      const payload={id:String(record._id),day,expectedOpening:opening,opening:1_246_000,reason:'Correct opening count'};
+      await assert.rejects(operate(staffActor,'adjustDayOpening',payload,randomUUID()),(error:any)=>error.status===403);
+      await assert.rejects(operate(actor,'adjustDayOpening',{...payload,reason:''},randomUUID()));
+      await assert.rejects(operate(actor,'adjustDayOpening',{...payload,opening:-1},randomUUID()));
+      await operate(actor,'closeDay',{day,counted:opening-5_000,expectedPreview:opening-5_000},randomUUID());
+      await assert.rejects(operate(actor,'adjustDayOpening',payload,randomUUID()),(error:any)=>error.status===409);
+      await operate(actor,'reopenDay',{day,reason:'Reopen for opening correction'},randomUUID());
+      const cashEntriesBefore=await CashEntry.find({spaId:spa._id}).lean();
+      const variants=[
+        {payload:{...payload,opening:1_246_000},key:randomUUID()},
+        {payload:{...payload,opening:1_247_000},key:randomUUID()},
+      ];
+      const outcomes=await Promise.allSettled(variants.map(item=>operate(actor,'adjustDayOpening',item.payload,item.key)));
+      const successes=outcomes.map((outcome,index)=>({outcome,index})).filter(item=>item.outcome.status==='fulfilled');
+      const failures=outcomes.map(outcome=>outcome.status==='rejected'?outcome.reason:null).filter(Boolean);
+      assert.equal(successes.length,1);
+      assert.equal(failures.length,1);
+      assert.equal(failures[0].status,409);
+      const winning=variants[successes[0].index];
+      const winnerResult=successes[0].outcome;
+      assert.equal(winnerResult.status,'fulfilled');
+      if(winnerResult.status==='fulfilled')assert.deepEqual(await operate(actor,'adjustDayOpening',winning.payload,winning.key),winnerResult.value);
+      const corrected=await Day.findById(record._id);
+      assert.equal(corrected!.opening,winning.payload.opening);
+      assert.equal(corrected!.status,'OPEN');
+      assert.deepEqual(await CashEntry.find({spaId:spa._id}).lean(),cashEntriesBefore);
+      const audit=await Audit.find({spaId:spa._id,action:'adjustDayOpening'}).lean();
+      assert.equal(audit.length,1);
+      assert.equal(String(audit[0].targetId),String(record._id));
+      assert.equal(String(audit[0].actorId),String(owner._id));
+      assert.equal(audit[0].details.dayId,String(record._id));
+      assert.equal(audit[0].details.before.opening,opening);
+      assert.equal(audit[0].details.after.opening,winning.payload.opening);
+      assert.equal(audit[0].details.reason,payload.reason);
+      assert.ok(audit[0].details.adjustedAt instanceof Date);
+      const overview=await readWorkspace(actor,workspaceQuery(new URLSearchParams({section:'overview'})));
+      assert.equal(overview.totals.outflow,5_000);
+      const days=await readWorkspace(actor,workspaceQuery(new URLSearchParams({section:'days',from:day,to:day})));
+      assert.equal(days.pages.days.rows.find((row:any)=>String(row._id)===String(record._id)).liveExpected,winning.payload.opening-5_000);
+    });
     await t.test('cash summary: synthetic 3880000, refund, filters, history and closing',()=>cashFlowIntegration(extraSpaIds));
     await t.test('paid mistaken invoice uses an adjustment and retains actual receipts',async()=>{
       const bill=await call('serviceInvoice',{customerId:customer.id,items:[{serviceId:service.id,total:100000,performerId:String(staff._id)}],issuedOn:'2026-10-01'});

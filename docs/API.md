@@ -1,5 +1,13 @@
 # API nội bộ
 
+## Điều chỉnh tiền đầu ngày — 14/12/2026
+
+`POST /api/operations` action `adjustDayOpening`, bắt buộc `Idempotency-Key`; strict data `{id,day,expectedOpening,opening,reason}`. Chỉ OWNER đang active trong spa phiên; ID/ngày phải khớp một `Day` cùng spa ở trạng thái `OPEN`, ngày không ở tương lai. Tiền là số nguyên VNĐ không âm, tối đa `MAX_MONEY`; lý do sau trim không rỗng (tối đa 500 ký tự). `expectedOpening` phải bằng giá trị hiện tại, nếu stale trả 409 để tránh ghi đè. Sổ CLOSED phải được OWNER mở lại qua action `reopenDay` trước; action này không tự mở sổ.
+
+Thành công trả `{id,message}` và trong cùng transaction cập nhật duy nhất `Day.opening`, Audit (`targetId=Day ID`, `actorId`, timestamps, `details.dayId/before/after/reason/adjustedAt`) cùng Idempotency. Không ghi CashEntry hoặc chạm dữ liệu hóa đơn/công nợ/cọc. Workspace ngày mở tính lại `liveExpected` từ opening và CashEntry hợp lệ. Không thay đổi API/model schema hoặc index.
+
+GET workspace Tổng quan giữ contract hiện có; thẻ OWNER **Chi** dùng `totals.outflow`, tổng CashEntry OUT hợp lệ của ngày `spaDay()` theo UTC+7 và cùng quy tắc `cashFlowMatch` của report/sổ quỹ. Không thay đổi dữ liệu cọc.
+
 ## CORRECT/VOID và hoàn bù TreatmentUse — 08/12/2026
 
 `previewInvoiceAdjustment` / `applyInvoiceAdjustment` tiếp tục là luồng CORRECT/VOID duy nhất. OWNER được xác minh tại server trong transaction; giữ expectedUpdatedAt, previewToken, idempotency, spa scope, sổ ngày, audit và các guard payroll/ledger hiện có. CORRECT content cho phép `customerId` mới trong cùng spa chỉ khi mọi tham chiếu có thể chuyển an toàn; backend chặn khoản thu, lịch, lượt dùng, hoa hồng, quà, kho, opening balance/chuyển sổ và chuỗi chứng từ chưa đối soát. Hợp lệ thì `Invoice` và Treatment chưa dùng chuyển khách cùng transaction.

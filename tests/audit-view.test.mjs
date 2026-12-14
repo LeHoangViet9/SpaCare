@@ -23,6 +23,19 @@ test('audit compares only recorded changes and hides internal or sensitive paylo
   assert.ok(!lines.some(s => /secret|hash|strokes|Trạng thái/.test(s)));
   assert.ok(lines.includes('Lý do: Khách xác nhận'));
 });
+test('opening adjustment audit identifies its action, day and before/after amounts', () => {
+  const details = {
+    dayId: 'abcdef123456',
+    before: { opening: 1241000 },
+    after: { opening: 1246000 },
+    reason: 'Điều chỉnh theo kiểm đếm',
+  };
+  const lines = auditLines(details, {});
+  assert.equal(auditActionLabel('adjustDayOpening'), 'Điều chỉnh tiền đầu ngày');
+  assert.ok(lines.includes('ID sổ ngày: abcdef123456'));
+  assert.ok(lines.includes('Tiền mặt đầu ngày: 1.241.000 đ → 1.246.000 đ'));
+  assert.ok(lines.includes('Lý do: Điều chỉnh theo kiểm đếm'));
+});
 test('legacy records do not invent previous values and keep missing references traceable', () => {
   assert.deepEqual(auditLines(null, {}), ['Bản ghi cũ chưa có thông tin chi tiết để hiển thị.']);
   assert.deepEqual(auditLines({ name: 'Tên mới' }, {}), ['Tên: Tên mới']);

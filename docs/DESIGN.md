@@ -1,5 +1,11 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Điều chỉnh tiền đầu ngày và Tổng quan Chi — 14/12/2026
+
+Trong mục Chốt sổ ngày, OWNER có sổ `OPEN` thấy thao tác **Điều chỉnh tiền đầu ngày** cạnh thao tác chốt. Form điền sẵn số hiện tại, yêu cầu số mới và lý do; phần mô tả nêu rõ hệ thống chỉ tính lại số dư, không sửa giao dịch. Nút xác nhận riêng trước khi gửi. Sau thành công tải lại workspace và báo rõ kết quả; lỗi stale/đã khóa tải lại dữ liệu, đóng form và hiển thị lỗi. Sổ `CLOSED` chỉ có luồng Mở lại hiện hữu.
+
+Thẻ Tổng quan OWNER đổi từ **Cọc còn sử dụng** sang **Chi**, lấy `totals.outflow` của ngày hôm nay theo giờ Việt Nam và aggregation CashEntry dùng chung với báo cáo. Không đổi các thẻ khác, bộ lọc thời gian hoặc màn hình quản lý cọc.
+
 ## Giao diện CORRECT/VOID và hoàn buổi theo xác nhận OWNER — 08/12/2026
 
 Giữ InvoiceAdjustmentDialog hiện tại. CORRECT hiển thị khách và các dòng trước/sau; đổi khách chỉ mở khi backend cung cấp nguồn trong cùng spa và không có phụ thuộc cần đối soát. VOID có danh sách từng TreatmentUse: lượt có chữ ký/bằng chứng/lịch COMPLETED bị khóa, lượt còn lại OWNER có thể chọn. Chọn lượt yêu cầu checkbox “Tôi xác nhận khách chưa thực hiện dịch vụ này” và lý do. Preview hiển thị số dùng hiệu lực và remaining/usedSessions trước/sau. Khi counter lệch/thiếu nền, hiển thị lỗi backend có số counter, lịch sử hiệu lực hoặc trường nền thiếu để OWNER đối soát.

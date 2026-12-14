@@ -1,5 +1,11 @@
 # SpaCare — Mô hình dữ liệu
 
+## Điều chỉnh tiền đầu ngày — 14/12/2026
+
+Không thêm field, collection, index hay migration. `Day.opening` hiện có được cập nhật riêng bởi action OWNER `adjustDayOpening`, chỉ khi cùng spa/ngày còn `OPEN`. Client gửi `id`, `day`, `expectedOpening`, số `opening` mới và `reason`; backend xác minh active OWNER, phạm vi tenant, ngày không ở tương lai, số tiền hợp lệ và opening chưa đổi. Transaction hiện hữu tuần tự hóa theo spa; retry cùng Idempotency-Key trả kết quả cũ, request cạnh tranh dùng opening stale trả 409.
+
+Audit append-only dùng `action=adjustDayOpening`, `targetId=Day._id`, `actorId` và timestamps chuẩn; `details` giữ `dayId`, `before.opening`, `after.opening`, `reason` và `adjustedAt`. Chỉ ghi `Day.opening`; không thay đổi CashEntry hoặc snapshot ngày CLOSED. Tổng quan không thêm dữ liệu: Chi là projection OUT từ CashEntry theo ngày Việt Nam, dùng chung `cashFlowMatch`.
+
 ## Adjustment hoàn bù lượt liệu trình và chuyển khách an toàn — 08/12/2026
 
 CONFIRMED theo `BR-INV-CORRECT-VOID-002`. Thêm collection append-only `TreatmentUseAdjustment`:

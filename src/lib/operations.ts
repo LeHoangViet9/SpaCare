@@ -221,6 +221,7 @@ const schemas = {
   closeDay: z.object({ day: dateOnly, counted: zeroMoney, note, expectedPreview:z.number().int().optional(),
     expectedFlowPreview:z.object({opening:z.number().int().nonnegative(),cashIn:z.number().int().nonnegative(),cashOut:z.number().int().nonnegative(),bankIn:z.number().int().nonnegative(),bankOut:z.number().int().nonnegative()}).strict().optional() }),
   reopenDay: z.object({ day: dateOnly, reason: text }),
+  adjustDayOpening: z.object({ id: objectId, day: dateOnly, expectedOpening: zeroMoney, opening: zeroMoney, reason: text }).strict(),
 };
 
 export type Operation = keyof typeof schemas;
@@ -241,6 +242,7 @@ const ownerActions = new Set<Operation>([
   'reverseCash',
   'closeDay',
   'reopenDay',
+  'adjustDayOpening',
 ]);
 const cashierActions = new Set<Operation>([
   'checkout','productInvoice',
@@ -698,6 +700,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         await invoice.save({session});
       };
       let target: any;
+      let openingBefore: number | undefined;
       let appointmentBefore: Record<string, unknown> | undefined;
       let linkedInvoiceId: string | undefined;
       let commissionPeriods: Awaited<ReturnType<typeof moveInvoiceCommissionPeriod>> | undefined;
@@ -1966,6 +1969,19 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           await ActivityNotification.updateMany({ ...scope, kind: 'DAY_CLOSE', day: d.day, readAt: null }, { $set: { readAt: new Date(), pushState: 'SENT' } }, { session });
           break;
         }
+        case 'adjustDayOpening': {
+          const d = schemas.adjustDayOpening.parse(data);
+          dayBounds(d.day);
+          ensure(d.day <= today, 'Không điều chỉnh ngày tương lai.');
+          target = await Day.findOne({ ...scope, _id: d.id, day: d.day, status: 'OPEN' }).session(session);
+          ensure(target, 'Không tìm thấy sổ đang mở. Nếu sổ đã chốt, hãy dùng Mở lại sổ trước.', 409);
+          openingBefore = target.opening;
+          ensure(openingBefore === d.expectedOpening, 'Tiền đầu ngày đã thay đổi. Tải lại sổ trước khi điều chỉnh.', 409);
+          ensure(openingBefore !== d.opening, 'Số tiền mới phải khác số tiền hiện tại.');
+          target.opening = d.opening;
+          await target.save({ session });
+          break;
+        }
         case 'reopenDay': {
           const d = schemas.reopenDay.parse(data);
           target = await Day.findOne({ ...scope, day: d.day, status: 'CLOSED' }).session(session);
@@ -2025,8 +2041,14 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
       }
       if (op === 'openDay' || op === 'closeDay' || op === 'reopenDay') details.daySnapshot = target.toObject();
       if (op === 'openDay') details.opening = target.opening;
+      if (op === 'adjustDayOpening') {
+        details.dayId = String(target._id);
+        details.before = { opening: openingBefore };
+        details.after = { opening: target.opening };
+        details.adjustedAt = new Date();
+      }
       await create(Audit, { actorId: actor.id, action: op, targetId: target._id, details });
-      const result = { id: String(target._id), message: op === 'deleteInvoice' ? 'Đã vô hiệu hóa hóa đơn nhập nhầm và giữ lịch sử chứng từ.' : 'Đã lưu thành công.', ...(linkedInvoiceId ? { invoiceId: linkedInvoiceId } : {}), ...(replacementAppointmentId ? { replacementAppointmentId } : {}), ...(treatmentUseId ? { treatmentUseId } : {}) };
+      const result = { id: String(target._id), message: op === 'deleteInvoice' ? 'Đã vô hiệu hóa hóa đơn nhập nhầm và giữ lịch sử chứng từ.' : op === 'adjustDayOpening' ? 'Đã điều chỉnh tiền đầu ngày. Số dư được tính lại từ các giao dịch hiện có.' : 'Đã lưu thành công.', ...(linkedInvoiceId ? { invoiceId: linkedInvoiceId } : {}), ...(replacementAppointmentId ? { replacementAppointmentId } : {}), ...(treatmentUseId ? { treatmentUseId } : {}) };
       return result;
       };
       let result;
