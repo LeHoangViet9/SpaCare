@@ -1,5 +1,9 @@
 # SpaCare — Yêu cầu nghiệp vụ
 
+## Điều chỉnh tiền đầu ngày và Tổng quan Chi — 14/12/2026
+
+CONFIRMED theo yêu cầu mới nhất: OWNER được điều chỉnh `Day.opening` khi sổ đang mở, bắt buộc nêu lý do; sổ đã chốt phải qua luồng Mở lại sổ trước. Audit lưu sổ ngày, số tiền trước/sau, người thực hiện và thời điểm. Chỉ đổi số tiền đầu ngày, giữ nguyên CashEntry và các nghiệp vụ thu/chi, doanh thu, công nợ, cọc; số dư quỹ tính lại từ opening mới và giao dịch hiện có. Tổng quan đổi thẻ Cọc thành Chi, lấy tổng giao dịch OUT hợp lệ hôm nay theo `CashEntry.day` và quy tắc loại đảo sai của báo cáo. Không đổi schema hay cấu trúc dữ liệu.
+
 ## Giai đoạn C: CORRECT/VOID hóa đơn và hoàn bù lượt — 08/12/2026
 
 CONFIRMED theo quyết định OWNER: triển khai OWNER-only CORRECT/VOID với preview đầy đủ, audit before/after, transaction/idempotency, compensating ledgers và không xóa lịch sử gốc. Hoàn buổi chỉ khi OWNER xác nhận khách chưa thực hiện, counter/quota chứng minh khớp lịch sử hiệu lực; fail-closed khi dữ liệu thiếu/lệch, chữ ký/bằng chứng hoặc lịch COMPLETED. Điều kiện và thiết kế dữ liệu/API chi tiết tại BUSINESS_RULES, DATA_MODEL, API và DESIGN.

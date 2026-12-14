@@ -3,6 +3,7 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {FormModal} from '../src/components/workspace';
 const html=renderToStaticMarkup(<FormModal spec={{title:'Chốt sổ',action:'closeDay',fields:[{key:'counted',label:'Đã đếm',type:'number',min:0},{key:'note',label:'Ghi chú',optional:true}],defaults:{day:'2026-10-25',opening:100000,cashIn:500000,cashOut:200000,bankIn:350000,bankOut:30000,bankNet:320000,expectedPreview:400000}}} catalogs={{}} busy={false} error="" onClose={()=>{}} onSubmit={()=>{}}/>);
+const openingHtml=renderToStaticMarkup(<FormModal spec={{title:'Điều chỉnh tiền đầu ngày',action:'adjustDayOpening',fields:[{key:'opening',label:'Số tiền đầu ngày mới (VNĐ)',type:'number',min:0,max:1000000000000},{key:'reason',label:'Lý do'}],defaults:{id:'a'.repeat(24),day:'2026-10-25',expectedOpening:1241000,opening:1241000},description:'Số tiền hiện tại: 1.241.000 đ. Xác nhận số tiền mới; hệ thống sẽ tính lại số dư từ các giao dịch hiện có và không thay đổi giao dịch thu/chi.'}} catalogs={{}} busy={false} error="" onClose={()=>{}} onSubmit={()=>{}}/>);
 assert.equal((html.match(/name="counted"/g)||[]).length,1);
 assert.ok(html.includes('400.000 đ'));
 assert.ok(html.includes('320.000 đ'));
@@ -13,3 +14,8 @@ for (const label of ['Thu tiền mặt','Chi tiền mặt','Tiền mặt đầu 
 assert.ok(html.includes('350.000 đ'));
 assert.ok(html.includes('30.000 đ'));
 assert.ok(!html.includes('name="bankCounted"'));
+assert.ok(openingHtml.includes('Điều chỉnh tiền đầu ngày'));
+assert.ok(openingHtml.includes('1.241.000 đ'));
+assert.ok(openingHtml.includes('name="opening"'));
+assert.ok(openingHtml.includes('name="reason"'));
+assert.ok(openingHtml.includes('Xác nhận điều chỉnh'));

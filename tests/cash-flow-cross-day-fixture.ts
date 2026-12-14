@@ -5,10 +5,11 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import mongoose from 'mongoose';
-import { allModels } from '../src/lib/models';
+import { allModels, Audit } from '../src/lib/models';
 import { readReport } from '../src/lib/report-read';
 import { readWorkspace } from '../src/lib/workspace-read';
 import { workspaceQuery } from '../src/lib/workspace-query';
+import { cashFlowNet } from '../src/lib/cash-flow';
 mock.module('../src/lib/db.ts', { namedExports: { connect: async () => {}, DatabaseUnavailableError: class extends Error {} } });
 const { operate } = await import('../src/lib/operations');
 import { spaDay } from '../src/lib/rules';
@@ -17,6 +18,8 @@ import { spaDay } from '../src/lib/rules';
 const clone = (value: any) => structuredClone(value);
 const spaId = 'a'.repeat(24), ownerId = 'b'.repeat(24);
 const actor = { id: ownerId, spaId, name: 'Synthetic owner', role: 'OWNER' as const, cashier: false };
+const staffId = 'f'.repeat(24);
+const staffActor = { id: staffId, spaId, name: 'Synthetic staff', role: 'STAFF' as const, cashier: false };
 const today = spaDay();
 const oldDay = new Date(new Date(today + 'T12:00:00+07:00').getTime() - 86400000).toISOString().slice(0, 10);
 const state: Record<string, any[]> = {};
@@ -110,6 +113,7 @@ for (const model of allModels) {
   catch (error) { for (const key of Object.keys(state)) state[key] = before[key]; throw error; }
 };
 state.User.push({ _id: ownerId, spaId, name: actor.name, role: 'OWNER', active: true });
+state.User.push({ _id: staffId, spaId, name: staffActor.name, role: 'STAFF', active: true });
 state.Spa=[{_id:spaId,active:true}];
 state.Control.push({ _id: 'c'.repeat(24), spaId, revision: 0 });
 const oldBook = { _id: 'd'.repeat(24), spaId, day: oldDay, status: 'CLOSED', opening: 100, expected: 1100, bankNet: 2000, counted: 1100, difference: 0 };
@@ -206,3 +210,44 @@ assert.equal(state.CashEntry.length, 7, 'report, export and closing never delete
 const afterClosing = await readReport(actor, makeQuery('reports'));
 assert.deepEqual(afterClosing.days, report.days);
 assert.deepEqual(afterClosing.methods, report.methods);
+
+const openingTestDay = new Date(new Date(oldDay + 'T12:00:00+07:00').getTime() - 86400000).toISOString().slice(0, 10);
+const openingDayId = '1'.repeat(24);
+state.Day.push({ _id: openingDayId, spaId, day: openingTestDay, status: 'CLOSED', opening: 1_241_000 });
+state.CashEntry.push({ _id: '2'.repeat(24), spaId, day: openingTestDay, direction: 'OUT', method: 'CASH', kind: 'EXPENSE', amount: 5_000 });
+const openingInput = { id: openingDayId, day: openingTestDay, expectedOpening: 1_241_000, opening: 1_246_000, reason: 'Correct opening count' };
+await assert.rejects(call('adjustDayOpening', openingInput), (error: any) => error.status === 409);
+await assert.rejects(operate(staffActor, 'adjustDayOpening', openingInput, randomUUID()), (error: any) => error.status === 403);
+await assert.rejects(call('adjustDayOpening', { ...openingInput, reason: '  ' }));
+await assert.rejects(call('adjustDayOpening', { ...openingInput, opening: -1 }));
+await call('reopenDay', { day: openingTestDay, reason: 'Reopen for opening correction' });
+const cashEntriesBeforeAdjustment = clone(state.CashEntry);
+const adjustmentKey = randomUUID();
+const adjustmentResult = await call('adjustDayOpening', openingInput, adjustmentKey);
+assert.deepEqual(await call('adjustDayOpening', openingInput, adjustmentKey), adjustmentResult);
+assert.equal(state.Day.find(row => row._id === openingDayId).opening, 1_246_000);
+assert.equal(1_246_000 + cashFlowNet(state.CashEntry.filter(row => row.day === openingTestDay), 'CASH'), 1_241_000);
+assert.deepEqual(state.CashEntry, cashEntriesBeforeAdjustment, 'opening correction never mutates cash entries');
+const openingAudit = state.Audit.find(row => row.action === 'adjustDayOpening');
+assert.equal(openingAudit.targetId, openingDayId);
+assert.equal(openingAudit.actorId, ownerId);
+assert.equal(openingAudit.details.dayId, openingDayId);
+assert.equal(openingAudit.details.before.opening, 1_241_000);
+assert.equal(openingAudit.details.after.opening, 1_246_000);
+assert.equal(openingAudit.details.reason, openingInput.reason);
+assert.ok(openingAudit.details.adjustedAt instanceof Date);
+assert.equal(state.Audit.filter(row => row.action === 'adjustDayOpening').length, 1, 'same idempotency key creates one audit row');
+await assert.rejects(call('adjustDayOpening', { ...openingInput, opening: 1_247_000 }, randomUUID()), (error: any) => error.status === 409);
+const transactionBeforeFailure = clone(state);
+const originalAuditCreate = (Audit as any).create;
+(Audit as any).create = async () => { throw new Error('Synthetic audit failure'); };
+try {
+  await assert.rejects(call('adjustDayOpening', { ...openingInput, expectedOpening: 1_246_000, opening: 1_250_000 }, randomUUID()), /Synthetic audit failure/);
+} finally {
+  (Audit as any).create = originalAuditCreate;
+}
+assert.deepEqual(state, transactionBeforeFailure, 'transaction failure rolls back opening and all related writes');
+const openingWorkspace = await readWorkspace(actor, workspaceQuery(new URLSearchParams({ section: 'days', from: openingTestDay, to: openingTestDay })));
+const correctedOpening = openingWorkspace.pages.days.rows.find((row: any) => row._id === openingDayId)!;
+assert.equal(correctedOpening.opening, 1_246_000);
+assert.equal(correctedOpening.liveExpected, 1_241_000);
