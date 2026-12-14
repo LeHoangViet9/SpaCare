@@ -1,7 +1,7 @@
 import type { ClientSession } from 'mongoose';
 import { Commission, InvoiceLineCommission, SaleCommission, SharedSaleCommission } from './models';
 import { openCommissionEarnedAt } from './commission-period';
-import { hasSettledCommissionLedgers } from './commission-settlement';
+import { classifyCommissionSnapshotMembership, commissionSnapshotMembership, type CommissionRows } from './commission-settlement';
 import { ensure, spaDay } from './rules';
 
 // Invoice.createdAt is the existing business/issue date; recordedAt is entry time.
@@ -17,23 +17,39 @@ export async function moveInvoiceCommissionPeriod(spaId: string, invoice: any, p
   const businessDate = invoiceCommissionDate(invoice);
   const datePeriodChanged = spaDay(new Date(previousDate)).slice(0, 7) !== spaDay(businessDate).slice(0, 7);
   const scope = { spaId, invoiceId: invoice._id, cancelledAt: { $exists: false } };
-  const commission = await Commission.find(scope).session(session);
-  const line = await InvoiceLineCommission.find(scope).session(session);
-  const sale = await SaleCommission.find(scope).session(session);
-  const shared = await SharedSaleCommission.find(scope).session(session);
-  const settled = await hasSettledCommissionLedgers({ spaId }, { commission, invoiceLineCommission: line, saleCommission: sale, sharedSaleCommission: shared }, session);
-  ensure(!datePeriodChanged || !settled,
+  const rows = {
+    commission: await Commission.find(scope).session(session),
+    invoiceLineCommission: await InvoiceLineCommission.find(scope).session(session),
+    saleCommission: await SaleCommission.find(scope).session(session),
+    sharedSaleCommission: await SharedSaleCommission.find(scope).session(session),
+  };
+  const allRows = Object.values(rows).flat();
+  const { membership, linkedPayrolls } = await commissionSnapshotMembership({ spaId }, rows as CommissionRows, session);
+  const isSettled = (type: keyof typeof rows, row: (typeof allRows)[number]) =>
+    classifyCommissionSnapshotMembership(type, row, membership, row.payrollId == null ? undefined : linkedPayrolls.get(String(row.payrollId))) === 'SETTLED';
+  const settledCount = (Object.entries(rows) as Array<[keyof typeof rows, (typeof allRows)[number][]]>)
+    .reduce((count, [type, ledgerRows]) => count + ledgerRows.filter(row => isSettled(type, row)).length, 0);
+  ensure(!datePeriodChanged || settledCount === 0,
     'Hoa hồng hóa đơn đã thuộc lương duyệt/đã chi; cần đối soát chuyển kỳ riêng, không sửa lịch sử.', 409);
-  if (settled) return [];
-  const changes = [];
-  for (const row of [...commission, ...line, ...sale, ...shared]) {
-    const earnedAt = await openCommissionEarnedAt(spaId, row.staffId, session, businessDate);
-    if (spaDay(new Date(row.earnedAt)).slice(0, 7) === spaDay(earnedAt).slice(0, 7)) continue;
-    changes.push({ ledgerId: row._id, staffId: row.staffId, before: row.earnedAt, after: earnedAt });
-    if (apply) {
-      row.earnedAt = earnedAt;
-      await row.save({ session });
+  const moved: Array<{ ledgerId: unknown; ledgerType: keyof typeof rows; staffId: unknown; before: Date; after: Date }> = [];
+  const kept: Array<{ ledgerId: unknown; ledgerType: keyof typeof rows; staffId: unknown; earnedAt: Date; reason: 'SETTLED_PAYROLL_SNAPSHOT' | 'ALREADY_AT_BUSINESS_DATE' }> = [];
+  for (const [type, ledgerRows] of Object.entries(rows) as Array<[keyof typeof rows, (typeof allRows)[number][]]>) {
+    for (const row of ledgerRows) {
+      if (isSettled(type, row)) {
+        kept.push({ ledgerId: row._id, ledgerType: type, staffId: row.staffId, earnedAt: row.earnedAt, reason: 'SETTLED_PAYROLL_SNAPSHOT' });
+        continue;
+      }
+      const earnedAt = await openCommissionEarnedAt(spaId, row.staffId, session, businessDate);
+      if (new Date(row.earnedAt).getTime() === earnedAt.getTime()) {
+        kept.push({ ledgerId: row._id, ledgerType: type, staffId: row.staffId, earnedAt: row.earnedAt, reason: 'ALREADY_AT_BUSINESS_DATE' });
+        continue;
+      }
+      moved.push({ ledgerId: row._id, ledgerType: type, staffId: row.staffId, before: row.earnedAt, after: earnedAt });
+      if (apply) {
+        row.earnedAt = earnedAt;
+        await row.save({ session });
+      }
     }
   }
-  return changes;
+  return { moved, kept, movedCount: moved.length, keptCount: kept.length, settledCount: kept.filter(row => row.reason === 'SETTLED_PAYROLL_SNAPSHOT').length };
 }

@@ -4,9 +4,11 @@ Nhánh này bổ sung chốt ứng dụng theo nguyên tắc từ chối khi c�
 
 ## Các chế độ
 
-`SPACARE_WRITE_FREEZE=OFF` cho phép ghi dữ liệu một cách tường minh. `SPACARE_WRITE_FREEZE=ON` khiến các phương thức ghi trả HTTP 503 cùng `code=WRITE_FREEZE` và `Retry-After: 120`. Trong Production, cấu hình bị thiếu hoặc sai định dạng được xem là `ON`. Trong test/development, hệ thống mặc định cho phép ghi khi biến này không được đặt.
+`SPACARE_WRITE_FREEZE=OFF` cho phép ghi nghiệp vụ một cách tường minh. `SPACARE_WRITE_FREEZE=ON` khóa business writes: các phương thức ghi API trả HTTP 503 cùng `code=WRITE_FREEZE` và `Retry-After: 120`. Trong Production, cấu hình bị thiếu hoặc sai định dạng được xem là `ON`. Trong test/development, hệ thống mặc định cho phép ghi khi biến này không được đặt.
 
-Middleware áp dụng cho các yêu cầu API `POST`, `PUT`, `PATCH` và `DELETE`. Chốt ở backend cũng bao phủ các thao tác nghiệp vụ, đặt lịch công khai, ghi phiên đăng nhập, thông báo, chạy cron, ghi ảnh sản phẩm, nhập danh mục và gửi thông báo. Trang bảo trì nằm tại `/maintenance`; khi đang đóng băng, điều hướng vận hành nên đưa người dùng tới trang này.
+Middleware áp dụng cho các yêu cầu API `POST`, `PUT`, `PATCH` và `DELETE`, ngoại trừ chính xác `POST /api/auth/login`. Đây là ngoại lệ xác thực duy nhất: login vẫn kiểm tra Origin, input, index và throttle, credential, trạng thái user/spa; khi thành công, nó ghi `LoginAttempt`, tăng `Control.revision` trong transaction và tạo `Session` lưu token hash. Các thao tác này là security/coordination writes cần cho đăng nhập; chúng không mở quyền ghi nghiệp vụ và không biến chế độ này thành DB read-only tuyệt đối.
+
+`/api/auth/register`, `/api/auth/logout`, `/api/platform/login`, `/api/operations`, booking, notifications/cron, ghi ảnh sản phẩm, import và các method/path khác vẫn bị khóa theo write-freeze. Các guard ở backend tiếp tục bảo vệ nghiệp vụ nếu request đi qua một tầng khác. Trang bảo trì nằm tại `/maintenance`; khi đang đóng băng, điều hướng vận hành nên đưa người dùng tới trang này.
 
 ## Điều kiện trước khi áp dụng index trên Preview
 

@@ -26,17 +26,17 @@ export async function invoiceReplacementIntegration(extraSpaIds:mongoose.Types.O
   const customer=await Customer.create({...scope,name:'Synthetic customer'});
   const service=await Service.create({...scope,name:'Synthetic service',price:100,duration:30});
   let sequence=800000;
-  const fixture=async(shared=false)=>{
-    const participants=[old,...(shared?[other]:[])].map(s=>({staffId:s._id,staffName:s.name}));
+  const fixture=async(shared=false,seller:any=old)=>{
+    const participants=[seller,...(shared?[other]:[])].map(s=>({staffId:s._id,staffName:s.name}));
     const total=1750061,pool=Math.floor(total/20);
     const invoice=await Invoice.create({...scope,code:'HD'+(++sequence),customerId:customer._id,serviceId:service._id,description:'Synthetic paid package',
       kind:'PACKAGE',total,paid:total,status:'PAID',createdBy:owner._id,creatorName:owner.name,consultantId:other._id,consultantName:other.name,
-      sellerId:old._id,sellerName:old.name,saleParticipants:participants,saleCommissionVersion:shared?2:1,saleCommissionAccrued:pool});
-    const treatment=await Treatment.create({...scope,invoiceId:invoice._id,customerId:customer._id,serviceId:service._id,name:'Synthetic rights',totalSessions:10,remaining:9,status:'ACTIVE'});
-    invoice.packageItems=[{lineId:new mongoose.Types.ObjectId(),treatmentId:treatment._id,serviceId:service._id,name:'Synthetic package',total,paid:total,sellerId:old._id,sellerName:old.name}];await invoice.save();
+      sellerId:seller._id,sellerName:seller.name,saleParticipants:participants,saleCommissionVersion:shared?2:1,saleCommissionAccrued:pool});
+    const treatment=await Treatment.create({...scope,invoiceId:invoice._id,customerId:customer._id,serviceId:service._id,name:'Synthetic rights',packageType:'SESSIONS',totalSessions:10,remaining:9,status:'ACTIVE'});
+    invoice.packageItems=[{lineId:new mongoose.Types.ObjectId(),treatmentId:treatment._id,serviceId:service._id,name:'Synthetic package',total,paid:total,sellerId:seller._id,sellerName:seller.name}];await invoice.save();
     const session=await Invoice.create({...scope,customerId:customer._id,total:0,paid:0,kind:'SESSION',treatmentId:treatment._id});
     const appointment=await Appointment.create({...scope,customerId:customer._id,serviceId:service._id,staffId:other._id,treatmentId:treatment._id,startAt:new Date(),endAt:new Date(Date.now()+1800000),status:'COMPLETED'});
-    const use=await TreatmentUse.create({...scope,customerId:customer._id,treatmentId:treatment._id,checkoutInvoiceId:session._id,appointmentId:appointment._id,actorId:owner._id,staffId:other._id,
+    const use=await TreatmentUse.create({...scope,customerId:customer._id,treatmentId:treatment._id,checkoutInvoiceId:session._id,appointmentId:appointment._id,actorId:owner._id,staffId:other._id,sessionNumber:1,
       method:'DRAWN_SIGNATURE',signature:{version:1,strokes:[[[0.1,0.2],[0.3,0.4],[0.5,0.6]]]},signatureDigest:'synthetic-signature-digest',snapshot:'synthetic immutable signed snapshot',digest:'synthetic-digest',performedAt:new Date()});
     session.treatmentUseId=use._id;await session.save();
     const receipt=await CashEntry.create({...scope,customerId:customer._id,actorId:owner._id,amount:total,direction:'IN',method:'CASH',kind:'PAYMENT',day:spaDay()});
@@ -113,17 +113,26 @@ export async function invoiceReplacementIntegration(extraSpaIds:mongoose.Types.O
     assert.deepEqual(await Invoice.findById(x.invoice._id).lean(),before,label);
     assert.deepEqual(await SaleCommission.find({invoiceId:x.invoice._id}).lean(),ledgerBefore,label);
   }
-  const x=await fixture();const ledger=await SaleCommission.findOne({...scope,invoiceId:x.invoice._id});
-  const payroll=await Payroll.create({...scope,staffId:old._id,month:'2020-01',baseSalary:0,total:0,commissionTotal:0,status:'APPROVED',saleCommissionIds:[ledger!._id]});
+  const settledAdvisor=await User.create({...scope,name:'Settled payroll advisor',email:randomUUID()+'@example.test',passwordHash:'synthetic-test-only',role:'STAFF',active:true});
+  const x=await fixture(false,settledAdvisor);const ledger=await SaleCommission.findOne({...scope,invoiceId:x.invoice._id});
+  const ledgerMonth=spaDay(ledger!.earnedAt).slice(0,7);
+  const payroll=await Payroll.create({...scope,staffId:settledAdvisor._id,month:ledgerMonth,baseSalary:0,total:0,commissionTotal:0,status:'APPROVED',saleCommissionIds:[ledger!._id]});
+  ledger!.payrollId=payroll._id;await ledger!.save();
+  assert.equal(await Payroll.countDocuments({...scope,staffId:settledAdvisor._id,month:ledgerMonth}),1);
+  assert.equal(String(ledger!.staffId),String(payroll.staffId));
+  assert.equal(String(ledger!.payrollId),String(payroll._id));
+  assert.equal(spaDay(ledger!.earnedAt).slice(0,7),payroll.month);
+  assert.equal(payroll.saleCommissionIds.filter((id:any)=>String(id)===String(ledger!._id)).length,1);
+  const settledInput={...input(x.invoice),oldStaffId:String(settledAdvisor._id)};
   for(const status of ['APPROVED','PAID']) {
     payroll.status=status;await payroll.save();const locked=payroll.toObject();
-    await assert.rejects(call('replacePackageAdvisor',input(x.invoice)),/payroll/);
+    await assert.rejects(call('replacePackageAdvisor',settledInput),/payroll/i);
     assert.deepEqual((await Payroll.findById(payroll._id))!.toObject(),locked);
   }
-  payroll.saleCommissionIds=[];payroll.commissionIds=[ledger!._id];await payroll.save();await assert.rejects(call('replacePackageAdvisor',input(x.invoice)),/payroll/);
+  payroll.saleCommissionIds=[];payroll.commissionIds=[ledger!._id];await payroll.save();await assert.rejects(call('replacePackageAdvisor',settledInput),/payroll/i);
   payroll.commissionIds=[];
   payroll.saleCommissionIds=[];await payroll.save();ledger!.payrollId=payroll._id;await ledger!.save();
-  await assert.rejects(call('replacePackageAdvisor',input(x.invoice)),/payroll/);
+  await assert.rejects(call('replacePackageAdvisor',settledInput),/payroll/i);
   const y=await fixture();
   await assert.rejects(operate({...actor,id:String(old._id),role:'STAFF'},'replacePackageAdvisor',input(y.invoice),randomUUID()),e=>(e as any).status===403);
   await User.updateOne({_id:owner._id},{$set:{active:false}});await assert.rejects(call('replacePackageAdvisor',input(y.invoice)),e=>(e as any).status===401);await User.updateOne({_id:owner._id},{$set:{active:true}});

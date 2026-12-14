@@ -296,7 +296,7 @@ export default function Workspace() {
       defaults: { ...(appointment ? { id: appointment._id } : { treatmentId: treatment._id }), remainingBefore: useToken(treatment) },
       signatureContext: { customer: lookup('customers', treatment.customerId), packageName: treatment.name,
         staff: appointment ? lookup('staff', appointment.staffId) : 'Chọn nhân viên thực hiện bên dưới',
-        sessionNumber: nextSessionNumber(treatment), remaining: timedPackage(treatment) ? 'không giới hạn' : treatment.remaining },
+        sessionNumber: nextSessionNumber(treatment,treatment.rawUseCount), remaining: timedPackage(treatment) ? 'không giới hạn' : treatment.remaining },
       description: 'Chữ ký khách hàng không bắt buộc. Lưu thành công ghi nhận lần làm và trừ 1 buổi cho gói theo buổi.' });
   };
   const openAppointmentCheckout = (r:Row) => {
@@ -462,6 +462,8 @@ export default function Workspace() {
               <div key="ref" className="cell-stack">
                 {['DRAWN_SIGNATURE','INVOICE_SIGNATURE'].includes(r.method) ? (owner || r.actorId === data.user.id || r.staffId === data.user.id ? <button disabled={busy} onClick={() => viewSignature(r)}>Xem chữ ký · buổi {r.sessionNumber}</button> : <span>Đã ký · buổi {r.sessionNumber}</span>) : r.method==='STAFF_RECORDED' ? <span>Đã ghi nhận · không có chữ ký</span> : <span>Phiếu cũ: {r.evidenceReference || label(r.method)}</span>}
                 {r.reason && <small>Lý do: {r.reason}</small>}
+                {r.returnAdjustmentStatus==='INVALID'&&<small>Điều chỉnh hoàn bù không hợp lệ. Lượt vẫn được tính là đã sử dụng; cần đối soát.</small>}
+                {r.returnAdjustmentStatus==='VALID'&&r.returnAdjustment&&<small>Giao dịch hoàn bù ngày {new Date(r.returnAdjustment.createdAt).toLocaleDateString('vi-VN')} · {r.returnAdjustment.actorName}: {r.returnAdjustment.reason}. Lượt gốc được giữ, số buổi hiệu lực đã trừ.</small>}
               </div>
             ];
           })} />

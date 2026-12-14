@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {mock} from 'node:test';
-import {Treatment,TreatmentUse} from '../src/lib/models';
+import {Treatment,TreatmentUse,TreatmentUseAdjustment} from '../src/lib/models';
 import {readInvoicePackageProgress} from '../src/lib/invoice-package-progress';
 import {invoiceExportDocument} from '../src/lib/export-read';
 import {renderPdf} from '../src/lib/render-pdf';
@@ -21,6 +21,7 @@ mock.method(TreatmentUse,'find',(filter:any)=>{
   assert.equal(filter.spaId,spaId);assert.deepEqual(filter.treatmentId.$in,plans.filter(p=>p.packageType==='TIME'||!p.openingBalance&&Number.isSafeInteger(p.totalSessions)&&p.totalSessions>0).map(p=>p._id));
   return query(uses);
 });
+mock.method(TreatmentUseAdjustment,'find',()=>query([]));
 const savedUse=(treatmentId:string,number:number,remainingBefore:number,checkoutInvoiceId='visit')=>({
   _id:`${treatmentId}-${number}`,treatmentId,sessionNumber:number,checkoutInvoiceId,
   snapshot:JSON.stringify({name:plans.find(plan=>plan._id===treatmentId)?.name,remainingBefore}),

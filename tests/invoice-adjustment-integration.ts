@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type {TestContext} from 'node:test';
 import mongoose from 'mongoose';
 import {randomUUID} from 'node:crypto';
-import {Spa,Control,User,Customer,Service,Invoice,Payment,CashEntry,Commission,InvoiceLineCommission,SaleCommission,SharedSaleCommission,Payroll,InvoiceAdjustment,Audit,Idempotency,Treatment,TreatmentUse,Day} from '../src/lib/models';
+import {Spa,Control,User,Customer,Service,Invoice,Appointment,Payment,CashEntry,Commission,InvoiceLineCommission,SaleCommission,SharedSaleCommission,Payroll,InvoiceAdjustment,Audit,Idempotency,Treatment,TreatmentUse,TreatmentUseAdjustment,Day} from '../src/lib/models';
 import {operate} from '../src/lib/operations';
 import {hashPassword} from '../src/lib/password';
 import {readReport} from '../src/lib/report-read';
@@ -10,6 +10,7 @@ import {readWorkspace} from '../src/lib/workspace-read';
 import {workspaceQuery} from '../src/lib/workspace-query';
 import {spaDay} from '../src/lib/rules';
 import type {Actor} from '../src/lib/auth';
+import {effectiveTreatmentUseCount,loadTreatmentUseAdjustmentState} from '../src/lib/treatment-use-adjustment-rules';
 const snapshot=(value:unknown)=>JSON.parse(JSON.stringify(value));
 
 export async function invoiceAdjustmentIntegration(extraSpaIds:mongoose.Types.ObjectId[],t:TestContext){
@@ -69,7 +70,9 @@ export async function invoiceAdjustmentIntegration(extraSpaIds:mongoose.Types.Ob
   assert.deepEqual(snapshot({description:updated.description,serviceItems:updated.serviceItems,packageItems:updated.packageItems,treatmentSessions:updated.treatmentSessions,performedBy:updated.performedBy,saleParticipants:updated.saleParticipants,sellerId:updated.sellerId}),protectedBefore);
   assert.equal(spaDay(updated.createdAt),input.issuedOn);
   const datedDocument=await InvoiceAdjustment.findById(result.adjustmentId);assert.equal(spaDay(new Date(datedDocument!.before.createdAt)),spaDay(bill.createdAt));assert.equal(spaDay(new Date(datedDocument!.after.createdAt)),input.issuedOn);
-  const plan=await Treatment.create({...scope,invoiceId:bill._id,customerId:customer._id,serviceId:service._id,name:'Retained used package',totalSessions:10,remaining:7,status:'ACTIVE'});
+  const plan=await Treatment.create({...scope,invoiceId:bill._id,customerId:customer._id,serviceId:service._id,name:'Retained used package',packageType:'SESSIONS',totalSessions:10,remaining:7,status:'ACTIVE'});
+  await TreatmentUse.create([{...scope,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,performedAt:new Date(),sessionNumber:1,snapshot:'Original historical visit 1'},
+   {...scope,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,performedAt:new Date(),sessionNumber:2,snapshot:'Original historical visit 2'}]);
   const use=await TreatmentUse.create({...scope,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,performedAt:new Date(),sessionNumber:3,snapshot:'Original historical visit'});
   const useSnapshot=snapshot(use.toObject());
   const voidInput={id:String(bill._id),expectedUpdatedAt:updated.updatedAt.toISOString(),mode:'VOID',total:0,reason:'Void wrong document',entitlementHandling:'KEEP',giftHandling:'KEEP',stockHandling:'KEEP_OUT'};
@@ -88,6 +91,200 @@ export async function invoiceAdjustmentIntegration(extraSpaIds:mongoose.Types.Ob
   assert.equal((await Invoice.findById(bill._id))!.adjustmentCredit,800000);
   assert.equal(await InvoiceAdjustment.countDocuments({...scope,invoiceId:bill._id,mode:'REFUND'}),1);
  }
+ await t.test('void blocks existing performed TreatmentUse and preserves source history',async()=>{
+  const bill=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'PACKAGE',description:'Four-session return fixture',total:400000,paid:0,status:'OPEN'});
+  const plan=await Treatment.create({...scope,invoiceId:bill._id,customerId:customer._id,serviceId:service._id,name:'Four sessions',packageType:'SESSIONS',totalSessions:4,remaining:3,status:'ACTIVE'});
+  const cancelledAppointment=await Appointment.create({...scope,customerId:customer._id,serviceId:service._id,treatmentId:plan._id,staffId:staff._id,startAt:new Date(),endAt:new Date(Date.now()+30*60_000),status:'CANCELLED',changeReason:'OWNER xác nhận lịch chưa thực hiện'});
+  await Audit.create({...scope,actorId:owner._id,action:'appointmentStatus',targetId:cancelledAppointment._id,details:{id:String(cancelledAppointment._id),status:'CANCELLED',reason:cancelledAppointment.changeReason}});
+  const useId=new mongoose.Types.ObjectId(),sessionInvoice=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'SESSION',treatmentId:plan._id,treatmentUseId:useId,description:'Unperformed session',total:0,paid:0,status:'CANCELLED',cancelledTotal:0,cancelledAt:new Date(),cancelledBy:owner._id,cancelReason:'Owner verified not performed'});
+  const use=await TreatmentUse.create({...scope,_id:useId,customerId:customer._id,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,method:'STAFF_RECORDED',checkoutInvoiceId:sessionInvoice._id,performedAt:new Date(),sessionNumber:1,snapshot:'Original immutable visit'});
+  const originalUse=snapshot(use.toObject()),beforeInvoice=snapshot((await Invoice.findById(bill._id))!.toObject()),beforePlan=snapshot((await Treatment.findById(plan._id))!.toObject());
+  const input={id:String(bill._id),expectedUpdatedAt:bill.updatedAt.toISOString(),mode:'VOID',total:0,reason:'Owner verified the service was not performed',entitlementHandling:'KEEP',returnUseIds:[String(use._id)],unperformedConfirmed:true};
+  await assert.rejects(call('previewInvoiceAdjustment',input),/performedAt/);
+  assert.deepEqual(snapshot((await Invoice.findById(bill._id))!.toObject()),beforeInvoice);
+  assert.deepEqual(snapshot((await Treatment.findById(plan._id))!.toObject()),beforePlan);
+  assert.deepEqual(snapshot((await TreatmentUse.findById(use._id))!.toObject()),originalUse);
+  assert.equal(await TreatmentUseAdjustment.countDocuments({...scope,treatmentUseId:use._id}),0);
+ });
+ await t.test('void fails closed for mismatched counters, unknown quota and service evidence',async()=>{
+  for(const variant of ['mismatch','unknown','signed'] as const){
+   const bill=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'PACKAGE',description:'Fail closed '+variant,total:100000,paid:0,status:'OPEN'});
+   const plan=await Treatment.create({...scope,invoiceId:bill._id,customerId:customer._id,serviceId:service._id,name:'Fail closed '+variant,packageType:'SESSIONS',...(variant==='unknown'?{}:{totalSessions:4}),remaining:variant==='mismatch'?2:variant==='unknown'?undefined:3,status:'ACTIVE'});
+   const useId=new mongoose.Types.ObjectId(),sessionInvoice=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'SESSION',treatmentId:plan._id,treatmentUseId:useId,description:'Unperformed session',total:0,paid:0,status:'CANCELLED',cancelledTotal:0,cancelledAt:new Date(),cancelledBy:owner._id,cancelReason:'Owner verified not performed'});
+   const use=await TreatmentUse.create({...scope,_id:useId,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,method:variant==='signed'?'DRAWN_SIGNATURE':'STAFF_RECORDED',...(variant==='signed'?{signatureDigest:'evidence-digest'}:{}),checkoutInvoiceId:sessionInvoice._id,performedAt:new Date(),sessionNumber:1,snapshot:'Original immutable visit'});
+   const beforeInvoice=snapshot((await Invoice.findById(bill._id))!.toObject()),beforePlan=snapshot((await Treatment.findById(plan._id))!.toObject());
+   const input={id:String(bill._id),expectedUpdatedAt:bill.updatedAt.toISOString(),mode:'VOID',total:0,reason:'Owner verified service was not performed',entitlementHandling:'KEEP',returnUseIds:[String(use._id)],unperformedConfirmed:true};
+   await assert.rejects(call('previewInvoiceAdjustment',input),(error:any)=>error.status===409);
+   assert.deepEqual(snapshot((await Invoice.findById(bill._id))!.toObject()),beforeInvoice);
+   assert.deepEqual(snapshot((await Treatment.findById(plan._id))!.toObject()),beforePlan);
+   assert.equal(await TreatmentUseAdjustment.countDocuments({...scope,treatmentUseId:use._id}),0);
+  }
+ });
+ await t.test('linked session invoices and appointment evidence fail closed',async()=>{
+  const makeCase=async(variant:string)=>{
+   const bill=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'PACKAGE',description:'Linked-session evidence '+variant,total:0,paid:0,status:'PAID'});
+   const plan=await Treatment.create({...scope,invoiceId:bill._id,customerId:customer._id,serviceId:service._id,name:'Evidence package '+variant,packageType:'SESSIONS',totalSessions:3,remaining:2,status:'ACTIVE'});
+   const useId=new mongoose.Types.ObjectId();let linkedSpa=spa._id,linkedCustomer=customer._id;
+   if(variant==='wrong-spa'){
+    const foreign=await Spa.create({name:'Foreign linked-session test'});extraSpaIds.push(foreign._id);linkedSpa=foreign._id;
+    linkedCustomer=(await Customer.create({spaId:foreign._id,name:'Foreign session customer',phone:'0900000084'}))._id;
+   }
+   const sessionBill=await Invoice.create({spaId:linkedSpa,customerId:linkedCustomer,serviceId:service._id,kind:'SESSION',description:'Linked session '+variant,total:0,paid:0,status:variant==='incomplete'?'PAID':'CANCELLED',...(variant==='incomplete'?{}:{cancelledAt:new Date(),cancelledBy:owner._id,cancelledTotal:0,cancelReason:'Owner verified not performed'}),...(variant==='performed'?{performedAt:new Date(),performedBy:staff._id}:{})});
+   if(variant!=='wrong-spa')await Invoice.updateOne({...scope,_id:sessionBill._id},{$set:{treatmentId:plan._id,treatmentUseId:useId}});
+    if(variant!=='wrong-spa'&&variant!=='no-appointment'){
+     const appointment=await Appointment.create({...scope,customerId:customer._id,serviceId:service._id,...(variant==='completed-treatmentIds'?{treatmentIds:[plan._id]}:{treatmentId:plan._id}),staffId:staff._id,startAt:new Date(),endAt:new Date(Date.now()+30*60_000),status:variant==='completed'||variant==='completed-treatmentIds'?'COMPLETED':'CANCELLED',...(variant==='completed'||variant==='completed-treatmentIds'?{}:{changeReason:'OWNER xác nhận lịch chưa thực hiện'})});
+     if(appointment.status==='CANCELLED')await Audit.create({...scope,actorId:owner._id,action:'appointmentStatus',targetId:appointment._id,details:{id:String(appointment._id),status:'CANCELLED',reason:appointment.changeReason}});
+    }
+   if(variant==='foreign-appointment'){
+    const foreign=await Spa.create({name:'Foreign appointment evidence'});extraSpaIds.push(foreign._id);
+    await Appointment.create({spaId:foreign._id,customerId:customer._id,serviceId:service._id,treatmentId:plan._id,staffId:staff._id,startAt:new Date(),endAt:new Date(Date.now()+30*60_000),status:'COMPLETED'});
+   }
+   const use=await TreatmentUse.create({...scope,_id:useId,customerId:customer._id,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,method:'STAFF_RECORDED',...(variant!=='missing'?{checkoutInvoiceId:sessionBill._id}:{}),performedAt:new Date(),sessionNumber:1,snapshot:'Original immutable visit'});
+   if(variant==='commission')await InvoiceLineCommission.create({...scope,staffId:staff._id,staffName:staff.name,customerId:customer._id,invoiceId:sessionBill._id,lineId:new mongoose.Types.ObjectId(),sourceId:new mongoose.Types.ObjectId(),sourceType:'TREATMENT_USE_LINE',amount:1000,earnedAt:new Date()});
+   const input={id:String(bill._id),expectedUpdatedAt:bill.updatedAt.toISOString(),mode:'VOID',total:0,reason:'Owner verified service was not performed',entitlementHandling:'KEEP',returnUseIds:[String(use._id)],unperformedConfirmed:true};
+   return {bill,plan,use,sessionBill,input};
+  };
+  for(const variant of ['performed','incomplete','commission','wrong-spa','missing','completed','completed-treatmentIds','no-appointment']){
+   const row=await makeCase(variant),beforePlan=snapshot((await Treatment.findById(row.plan._id))!.toObject()),beforeBill=snapshot((await Invoice.findById(row.bill._id))!.toObject());
+   await assert.rejects(call('previewInvoiceAdjustment',row.input),(e:any)=>e.status===409);
+   assert.equal(await TreatmentUseAdjustment.countDocuments({...scope,treatmentUseId:row.use._id}),0);
+   assert.deepEqual(snapshot((await Treatment.findById(row.plan._id))!.toObject()),beforePlan);
+   assert.deepEqual(snapshot((await Invoice.findById(row.bill._id))!.toObject()),beforeBill);
+  }
+   const foreignAppointment=await makeCase('foreign-appointment');
+   await assert.rejects(call('previewInvoiceAdjustment',foreignAppointment.input),/performedAt/,'a foreign-spa appointment does not block the valid local appointment evidence');
+ });
+ await t.test('current TreatmentUse evidence always blocks restoration and preserves source state',async()=>{
+  const makeSafe=async(name:string)=>{
+   const bill=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'PACKAGE',description:name,total:0,paid:0,status:'PAID'});
+   const plan=await Treatment.create({...scope,invoiceId:bill._id,customerId:customer._id,serviceId:service._id,name,packageType:'SESSIONS',totalSessions:3,remaining:2,status:'ACTIVE'});
+   const appointment=await Appointment.create({...scope,customerId:customer._id,serviceId:service._id,treatmentId:plan._id,staffId:staff._id,startAt:new Date(),endAt:new Date(Date.now()+30*60_000),status:'CANCELLED',changeReason:'OWNER xác nhận lịch chưa thực hiện'});
+   await Audit.create({...scope,actorId:owner._id,action:'appointmentStatus',targetId:appointment._id,details:{id:String(appointment._id),status:'CANCELLED',reason:appointment.changeReason}});
+   const useId=new mongoose.Types.ObjectId(),sessionBill=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'SESSION',treatmentId:plan._id,treatmentUseId:useId,description:name+' · buổi',total:0,paid:0,status:'CANCELLED',cancelledTotal:0,cancelledAt:new Date(),cancelledBy:owner._id,cancelReason:'Owner verified not performed'});
+   const use=await TreatmentUse.create({...scope,_id:useId,customerId:customer._id,treatmentId:plan._id,appointmentId:appointment._id,actorId:staff._id,staffId:staff._id,method:'STAFF_RECORDED',checkoutInvoiceId:sessionBill._id,performedAt:new Date(),sessionNumber:1,snapshot:'Original immutable visit'});
+   const input={id:String(bill._id),expectedUpdatedAt:bill.updatedAt.toISOString(),mode:'VOID',total:0,reason:'Owner verified service was not performed',entitlementHandling:'KEEP',returnUseIds:[String(use._id)],unperformedConfirmed:true};
+   return {bill,plan,use,sessionBill,input};
+  };
+  const state=async(row:any,key:string)=>{const invoiceIds=[row.bill._id,row.sessionBill._id];return snapshot({bill:(await Invoice.findById(row.bill._id))!.toObject(),sessionBill:(await Invoice.findById(row.sessionBill._id))!.toObject(),plan:(await Treatment.findById(row.plan._id))!.toObject(),use:(await TreatmentUse.findById(row.use._id))!.toObject(),useAdjustments:await TreatmentUseAdjustment.find({...scope,treatmentUseId:row.use._id}).lean(),invoiceAdjustments:await InvoiceAdjustment.find({...scope,invoiceId:{$in:invoiceIds}}).lean(),payments:await Payment.find({...scope,invoiceId:{$in:invoiceIds}}).lean(),cashEntries:await CashEntry.find(scope).lean(),commissions:await Commission.find({...scope,invoiceId:{$in:invoiceIds}}).lean(),lineCommissions:await InvoiceLineCommission.find({...scope,invoiceId:{$in:invoiceIds}}).lean(),saleCommissions:await SaleCommission.find({...scope,invoiceId:{$in:invoiceIds}}).lean(),sharedSaleCommissions:await SharedSaleCommission.find({...scope,invoiceId:{$in:invoiceIds}}).lean(),audits:await Audit.find({...scope,targetId:row.bill._id,action:'voidInvoice'}).lean(),idempotency:await Idempotency.find({...scope,key}).lean()});};
+  const row=await makeSafe('No restoration while use evidence exists'),key=randomUUID(),before=await state(row,key);
+  await assert.rejects(call('previewInvoiceAdjustment',row.input),/performedAt/);
+  await assert.rejects(call('applyInvoiceAdjustment',{...row.input,confirmed:true,expectedPreview:'stale'},key));
+  assert.deepEqual(await state(row,key),before,'blocked restoration writes nothing and preserves the complete source state');
+ });
+ await t.test('new treatment uses require proven counters and continue numbering from immutable source history',async()=>{
+  const createPackage=async(name:string,values:any,sessionNumbers:(number|undefined)[])=>{
+   const bill=await Invoice.create({...scope,customerId:customer._id,serviceId:service._id,kind:'PACKAGE',description:name,total:100,paid:0,status:'OPEN'});
+   const plan=await Treatment.create({...scope,invoiceId:bill._id,customerId:customer._id,serviceId:service._id,name,status:'ACTIVE',...values});
+   for(const sessionNumber of sessionNumbers)await TreatmentUse.create({...scope,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,method:'STAFF_RECORDED',performedAt:new Date(),sessionNumber,snapshot:name});
+   return {bill,plan};
+  };
+  const rejected=[
+   await createPackage('Counter greater than history',{packageType:'SESSIONS',totalSessions:4,remaining:2},[1]),
+   await createPackage('Counter lower than history',{packageType:'SESSIONS',totalSessions:4,remaining:4},[1]),
+   await createPackage('Missing session ordinal',{packageType:'SESSIONS',totalSessions:4,remaining:3},[undefined]),
+   await createPackage('Imported rights missing baseline',{packageType:'SESSIONS',openingBalance:true,remaining:2,usedSessions:0},[]),
+  ];
+  for(const {plan} of rejected){
+   const before={uses:await TreatmentUse.countDocuments({...scope,treatmentId:plan._id}),remaining:plan.remaining};
+   await assert.rejects(cashierCall('use',{treatmentId:String(plan._id),staffId:String(staff._id),remainingBefore:plan.remaining}),(error:any)=>error.status===409);
+   assert.deepEqual({uses:await TreatmentUse.countDocuments({...scope,treatmentId:plan._id}),remaining:(await Treatment.findById(plan._id))!.remaining},before);
+  }
+  const matching=await createPackage('Counter matches history',{packageType:'SESSIONS',totalSessions:4,remaining:3},[1]);
+  const matchingPayload={treatmentId:String(matching.plan._id),staffId:String(staff._id),remainingBefore:3},matchingKey=randomUUID();
+  const matchedUse=await cashierCall('use',matchingPayload,matchingKey);
+  assert.deepEqual(await cashierCall('use',matchingPayload,matchingKey),matchedUse);
+  assert.equal(await TreatmentUse.countDocuments({...scope,treatmentId:matching.plan._id}),2,'same-key retry must not create a duplicate use');
+  assert.equal((await TreatmentUse.findById(matchedUse.id))!.sessionNumber,2);
+  assert.equal((await Treatment.findById(matching.plan._id))!.remaining,2);
+  const returned=await createPackage('Valid return is subtracted',{packageType:'SESSIONS',totalSessions:4,remaining:4},[1]);
+  await TreatmentUseAdjustment.create({...scope,treatmentUseId:(await TreatmentUse.findOne({...scope,treatmentId:returned.plan._id}))!._id,
+   treatmentId:returned.plan._id,invoiceId:returned.bill._id,actorId:owner._id,reason:'Previously verified return',kind:'SESSION_RESTORATION',before:{effectiveUses:1,remaining:3,status:'ACTIVE'},after:{effectiveUses:0,remaining:4,status:'ACTIVE'},effectiveUseDelta:-1});
+  const afterReturn=await cashierCall('use',{treatmentId:String(returned.plan._id),staffId:String(staff._id),remainingBefore:4});
+  assert.equal((await TreatmentUse.findById(afterReturn.id))!.sessionNumber,2,'new ordinal follows source history even when effective count is lower');
+  assert.equal((await Treatment.findById(returned.plan._id))!.remaining,3);
+  const opening=await createPackage('Imported rights with verified baseline',{packageType:'SESSIONS',openingBalance:true,openingRemaining:3,remaining:2,usedSessions:1},[1]);
+  const openingUse=await cashierCall('use',{treatmentId:String(opening.plan._id),staffId:String(staff._id),remainingBefore:2});
+  assert.equal((await TreatmentUse.findById(openingUse.id))!.sessionNumber,2);
+  assert.equal((await Treatment.findById(opening.plan._id))!.usedSessions,2);
+ });
+ await t.test('employee session reports subtract exactly one valid same-spa adjustment and preserve invalid/other-staff visits',async()=>{
+  const reportSpa=await Spa.create({name:'Effective session report test'});extraSpaIds.push(reportSpa._id);const rs={spaId:reportSpa._id};
+  const reportOwner=await User.create({...rs,name:'Report owner',role:'OWNER',active:true,passwordHash:hashPassword(randomUUID())});
+  const employeeA=await User.create({...rs,name:'Report employee A',role:'STAFF',active:true,passwordHash:hashPassword(randomUUID())});
+  const employeeB=await User.create({...rs,name:'Report employee B',role:'STAFF',active:true,passwordHash:hashPassword(randomUUID())});
+  const reportActor:Actor={id:String(reportOwner._id),spaId:String(reportSpa._id),name:reportOwner.name,role:'OWNER',cashier:false};
+  const reportCustomer=await Customer.create({...rs,name:'Report customer',phone:'0900000085'});
+  const plans:any[]=[];
+  for(let index=0;index<3;index++){
+   const invoice=await Invoice.create({...rs,customerId:reportCustomer._id,kind:'PACKAGE',description:'Report package '+index,total:100,paid:0,status:'OPEN'});
+   const plan=await Treatment.create({...rs,invoiceId:invoice._id,customerId:reportCustomer._id,name:'Report plan '+index,packageType:'SESSIONS',totalSessions:2,remaining:1,status:'ACTIVE'});
+   const assigned=index===2?employeeB:employeeA;
+   const use=await TreatmentUse.create({...rs,treatmentId:plan._id,actorId:assigned._id,staffId:assigned._id,method:'STAFF_RECORDED',performedAt:new Date(),sessionNumber:1,snapshot:'Report fixture use'});
+   plans.push({invoice,plan,use,assigned});
+  }
+  const reportQuery=workspaceQuery(new URLSearchParams({section:'reports',from:spaDay(),to:spaDay()}));
+  const initial=await readReport(reportActor,reportQuery);
+  assert.equal(initial.employees.find((row:any)=>String(row._id)===String(employeeA._id))?.sessions,2);
+  assert.equal(initial.employees.find((row:any)=>String(row._id)===String(employeeB._id))?.sessions,1);
+  const adjustment=(row:any,spaId=reportSpa._id,invoiceId=row.invoice._id,actorId=reportOwner._id)=>({spaId,treatmentUseId:row.use._id,treatmentId:row.plan._id,invoiceId,actorId,reason:'Verified unperformed',kind:'SESSION_RESTORATION',before:{effectiveUses:1,remaining:0,status:'ACTIVE'},after:{effectiveUses:0,remaining:1,status:'ACTIVE'},effectiveUseDelta:-1});
+  await TreatmentUseAdjustment.create(adjustment(plans[0]));
+  await TreatmentUseAdjustment.create(adjustment(plans[1],reportSpa._id,new mongoose.Types.ObjectId()));
+  const foreign=await Spa.create({name:'Foreign adjustment report fixture'});extraSpaIds.push(foreign._id);
+  const foreignOwner=await User.create({spaId:foreign._id,name:'Foreign report owner',role:'OWNER',active:true,passwordHash:hashPassword(randomUUID())});
+  await TreatmentUseAdjustment.create(adjustment(plans[2],foreign._id,plans[2].invoice._id,foreignOwner._id));
+  const mismatchedForeign=await Spa.create({name:'Foreign mismatched adjustment fixture'});extraSpaIds.push(mismatchedForeign._id);
+  await TreatmentUseAdjustment.create(adjustment(plans[2],mismatchedForeign._id,new mongoose.Types.ObjectId(),new mongoose.Types.ObjectId()));
+  await assert.rejects(TreatmentUseAdjustment.create(adjustment(plans[0])),(error:any)=>error.code===11000,'unique index prevents two adjustments for one use');
+  const effective=await readReport(reportActor,reportQuery);
+  assert.equal(effective.employees.find((row:any)=>String(row._id)===String(employeeA._id))?.sessions,1,'wrong-source invoice adjustment must not subtract');
+  assert.equal(effective.employees.find((row:any)=>String(row._id)===String(employeeB._id))?.sessions,1,'cross-spa adjustment must not subtract');
+  const foreignState=await loadTreatmentUseAdjustmentState(String(reportSpa._id),[plans[2].plan._id],[plans[2].use]);
+  assert.equal(foreignState.validUseIds.size,0);
+  assert.equal(foreignState.invalidUseIds.size,0,'cross-spa rows are outside this tenant projection, not an invalid local adjustment');
+  const emptyBill=await Invoice.create({...rs,customerId:reportCustomer._id,kind:'PACKAGE',description:'Workspace no adjustment',total:100,paid:0,status:'OPEN'});
+  const emptyPlan=await Treatment.create({...rs,invoiceId:emptyBill._id,customerId:reportCustomer._id,name:'Report plan no adjustment',packageType:'SESSIONS',totalSessions:2,remaining:1,status:'ACTIVE'});
+  const emptyUse=await TreatmentUse.create({...rs,treatmentId:emptyPlan._id,actorId:employeeA._id,staffId:employeeA._id,method:'STAFF_RECORDED',performedAt:new Date(),sessionNumber:1,snapshot:'Report fixture use'});
+  const workspaceUses=await readWorkspace(reportActor,workspaceQuery(new URLSearchParams({section:'treatment_uses',search:'Report plan'})));
+  const validHistory=workspaceUses.pages.uses.rows.find((row:any)=>String(row._id)===String(plans[0].use._id));
+  const invalidHistory=workspaceUses.pages.uses.rows.find((row:any)=>String(row._id)===String(plans[1].use._id));
+  assert.equal(validHistory.returnAdjustmentStatus,'VALID');
+  assert.ok(validHistory.returnAdjustment,'valid history may display its verified adjustment');
+  assert.equal(invalidHistory.returnAdjustmentStatus,'INVALID');
+  assert.equal(invalidHistory.returnAdjustment,undefined,'invalid history must not render as a successful return');
+  const foreignHistory=workspaceUses.pages.uses.rows.find((row:any)=>String(row._id)===String(plans[2].use._id));
+  assert.equal(foreignHistory.returnAdjustmentStatus,'NONE');
+  assert.equal(foreignHistory.returnAdjustment,undefined,'cross-spa adjustment must not affect or appear in the local projection');
+  const untouchedHistory=workspaceUses.pages.uses.rows.find((row:any)=>String(row._id)===String(emptyUse._id));
+  assert.equal(untouchedHistory.returnAdjustmentStatus,'NONE');
+  assert.equal(untouchedHistory.returnAdjustment,undefined,'absence of an adjustment is not a return');
+   const reportSessionsForEmployeeA=(report:any)=>report.employees.find((row:any)=>String(row._id)===String(employeeA._id))?.sessions||0;
+   const beforeMixedGroup=await readReport(reportActor,reportQuery);
+   const mixedGroupBaseline=reportSessionsForEmployeeA(beforeMixedGroup);
+  const groupBill=await Invoice.create({...rs,customerId:reportCustomer._id,kind:'PACKAGE',description:'Mixed group fixture',total:100,paid:0,status:'OPEN'});
+  const groupPlan=await Treatment.create({...rs,invoiceId:groupBill._id,customerId:reportCustomer._id,name:'Mixed group fixture',packageType:'SESSIONS',totalSessions:4,remaining:2,status:'ACTIVE'});
+  const groupUses:any[]=[];
+  for(const sessionNumber of [1,2])groupUses.push(await TreatmentUse.create({...rs,treatmentId:groupPlan._id,actorId:employeeA._id,staffId:employeeA._id,method:'STAFF_RECORDED',performedAt:new Date(),sessionNumber,snapshot:'Mixed group fixture'}));
+  await TreatmentUseAdjustment.create({spaId:reportSpa._id,treatmentUseId:groupUses[0]._id,treatmentId:groupPlan._id,invoiceId:groupBill._id,actorId:reportOwner._id,reason:'Candidate valid row',kind:'SESSION_RESTORATION',before:{effectiveUses:2,remaining:1,status:'ACTIVE'},after:{effectiveUses:1,remaining:2,status:'ACTIVE'},effectiveUseDelta:-1});
+  await TreatmentUseAdjustment.create({spaId:reportSpa._id,treatmentUseId:groupUses[1]._id,treatmentId:new mongoose.Types.ObjectId(),invoiceId:new mongoose.Types.ObjectId(),actorId:reportOwner._id,reason:'Invalid row in same actual package',kind:'SESSION_RESTORATION',before:{effectiveUses:2,remaining:1,status:'ACTIVE'},after:{effectiveUses:1,remaining:2,status:'ACTIVE'},effectiveUseDelta:-1});
+  const groupFull=await loadTreatmentUseAdjustmentState(String(reportSpa._id),[groupPlan._id],groupUses);
+  const groupPartial=await loadTreatmentUseAdjustmentState(String(reportSpa._id),[groupPlan._id],[groupUses[0]]);
+  const groupEmpty=await loadTreatmentUseAdjustmentState(String(reportSpa._id),[groupPlan._id],[]);
+  assert.deepEqual([...groupPartial.validUseIds].sort(),[...groupFull.validUseIds].sort());
+  assert.deepEqual([...groupPartial.invalidUseIds].sort(),[...groupFull.invalidUseIds].sort());
+  assert.deepEqual([...groupEmpty.validUseIds].sort(),[...groupFull.validUseIds].sort(),'empty caller uses still loads and classifies all package source uses');
+  assert.deepEqual([...groupEmpty.invalidUseIds].sort(),[...groupFull.invalidUseIds].sort());
+  assert.equal(groupFull.validUseIds.size,0,'invalid adjustment in a multi-use package prevents partial subtraction');
+  assert.equal(effectiveTreatmentUseCount(groupUses,groupPartial.validUseIds,groupPlan._id),2);
+  assert.equal(effectiveTreatmentUseCount(groupUses,groupEmpty.validUseIds,groupPlan._id),2);
+  const groupedReport=await readReport(reportActor,reportQuery);
+   assert.equal(reportSessionsForEmployeeA(groupedReport),mixedGroupBaseline+2,'report keeps both uses when the package group is unverifiable');
+  const groupedWorkspace=await readWorkspace(reportActor,workspaceQuery(new URLSearchParams({section:'treatment_uses',search:'Mixed group fixture'})));
+  for(const use of groupUses){
+   const history=groupedWorkspace.pages.uses.rows.find((row:any)=>String(row._id)===String(use._id));
+   assert.equal(history.returnAdjustmentStatus,'INVALID');
+   assert.equal(history.returnAdjustment,undefined);
+  }
+ });
  assert.deepEqual(snapshot([(await Payroll.findById(payroll._id))!.toObject(),(await Payroll.findById(otherPayroll._id))!.toObject()]),payrollSnapshot);
  for(const row of await InvoiceLineCommission.find({...scope,sourceType:'INVOICE_ADJUSTMENT'})) {
   assert.ok(row.amount<0);

@@ -99,6 +99,7 @@ await assert.rejects(staffCall('sellProduct',{customerId:customer,productId:prod
 state.User.find(r=>r._id===tech).active=true;
 // Approved payroll is immutable; compensation uses the next available month.
 const payroll=add(Payroll,{staffId:tech,month:spaDay().slice(0,7),status:'PAID',saleCommissionIds:ledger(sold.id).map(r=>r._id),total:50});
+for(const ledgerId of payroll.saleCommissionIds){const row=ledger(sold.id).find((entry:any)=>String(entry._id)===String(ledgerId));assert.ok(row);row.payrollId=payroll._id;}
 const payrollSnapshot=clone(payroll);
 let req=await commit(payload(current({_id:sold.id}),'CORRECT',10));
 assert.equal(req.preview.reconciliation.commissionChanges[0].category,'PRODUCT_SALE');
@@ -298,7 +299,9 @@ assert.equal(perStaff(sellerA._id),0);assert.equal(perStaff(sellerB._id),150);as
 assert.ok(perLineBill().productItems.every((p:any)=>p.productSellerName==='Seller B'));
 assert.equal(state.Payroll.find(r=>r._id===draftA.id).total,1000000);
 assert.equal(state.Payroll.find(r=>r._id===draftB.id).total,1000150);
-const locked=state.Payroll.find(r=>r._id===draftB.id);locked.status='APPROVED';const lockedSnapshot=clone(locked);
+const locked=state.Payroll.find(r=>r._id===draftB.id);locked.status='APPROVED';
+for(const ledgerId of locked.saleCommissionIds){const row=ledger(perLine.id).find((entry:any)=>String(entry._id)===String(ledgerId));assert.ok(row,`Missing SaleCommission ledger ${ledgerId} in locked payroll snapshot`);row.payrollId=locked._id;}
+const lockedSnapshot=clone(locked);
 const reversal=state.Payment.find(r=>r.invoiceId===perLine.id&&r.amount===2401);
 await call('reverseCash',{id:reversal.receiptId,reason:'Synthetic incorrect receipt'});
 assert.equal(total(perLine.id),29);assert.deepEqual(state.Payroll.find(r=>r._id===locked._id),lockedSnapshot);

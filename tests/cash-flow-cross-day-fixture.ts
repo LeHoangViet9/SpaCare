@@ -67,7 +67,8 @@ function aggregate(rows: any[], pipeline: any[]) {
       const model = allModels.find(model => model.collection.name === stage.$unionWith.coll)!;
       assert.ok(model);
       rows = rows.concat(aggregate(clone(state[model.modelName]), stage.$unionWith.pipeline));
-    } else if (stage.$sort) rows.sort((a, b) => String(a._id).localeCompare(String(b._id)));
+    } else if (stage.$lookup && rows.length === 0) rows = [];
+    else if (stage.$sort) rows.sort((a, b) => String(a._id).localeCompare(String(b._id)));
     else assert.fail('Unsupported fixture aggregation stage');
   }
   return rows;
@@ -87,6 +88,7 @@ for (const model of allModels) {
   state[name] = [];
   m.find = (filter: any) => query(state[name].filter(row => matches(row, filter)).map(row => document(name, row)), filter);
   m.findOne = (filter: any) => query(document(name, state[name].find(row => matches(row, filter))), filter);
+  m.exists = (filter: any) => query(state[name].find(row => matches(row, filter)) || null, filter);
   m.countDocuments = (filter: any) => Promise.resolve(state[name].filter(row => matches(row, filter)).length);
   m.aggregate = async (pipeline: any[]) => aggregate(clone(state[name]), pipeline);
   m.findOneAndUpdate = (filter: any, update: any) => {

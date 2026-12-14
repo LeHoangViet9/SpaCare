@@ -3,11 +3,12 @@ import { Commission, InvoiceAdjustment, SaleCommission, SharedSaleCommission, St
 import { readInvoiceHandling } from './invoice-handling-read';
 import { CashEntry, Payment } from './models';
 import { CashCard } from './models';
-import { Appointment, Audit, Customer, Invoice, InvoiceLineCommission, Treatment, TreatmentUse, User } from './models';
+import { Appointment, Audit, Customer, Invoice, InvoiceLineCommission, Treatment, TreatmentUse, TreatmentUseAdjustment, User } from './models';
 import { ensure, spaDay } from './rules';
 import type { Actor } from './auth';
 import {invoiceContentContext} from './invoice-content';
 import {orderedPerformerIds} from './invoice-people';
+import {checkTreatmentUseReturnEligibility} from './treatment-use-adjustment-rules';
 
 export async function invoiceScope(user: Actor) {
   const scope = { spaId: user.spaId };
@@ -83,10 +84,26 @@ export async function readInvoice(user: Actor, id: string, requestedSignaturePag
     packages:!!(invoice.packageItems?.length||packages.some(p=>String(p.invoiceId)===String(invoice._id))||packageSaleLedger),
     gifts:!!(gifts.length||giftCards.length),
   }:undefined;
+  const returnUseCandidates=user.role==='OWNER'&&invoice.status!=='CANCELLED'&&packages.some(p=>String(p.invoiceId)===String(invoice._id))
+    ?await (async()=>{
+      const planIds=packages.filter(p=>String(p.invoiceId)===String(invoice._id)).map(p=>p._id);
+      const useRows=await TreatmentUse.find({...scope,treatmentId:{$in:planIds}}).select('_id spaId customerId treatmentId sessionNumber method evidenceReference signatureDigest signature appointmentId confirmationUseId checkoutInvoiceId performedAt performedBy snapshot').sort({performedAt:1,_id:1}).lean();
+      const adjustments=await TreatmentUseAdjustment.find({...scope,treatmentId:{$in:planIds}}).select('treatmentUseId').lean();
+      const candidates=[];
+      for(const row of useRows){
+        const alreadyReturned=adjustments.some(item=>String(item.treatmentUseId)===String(row._id));
+        let blockedReason=alreadyReturned?'Lượt này đã được hoàn trước đó.':row.method!=='STAFF_RECORDED'||row.signatureDigest||row.evidenceReference?'Có chữ ký hoặc bằng chứng dịch vụ.':undefined;
+        if(!blockedReason){const eligibility=await checkTreatmentUseReturnEligibility(user.spaId,row);if(!eligibility.eligible)blockedReason=eligibility.blockedReason;}
+        candidates.push({id:String(row._id),treatmentId:String(row.treatmentId),sessionNumber:row.sessionNumber,
+          packageName:packages.find(p=>String(p._id)===String(row.treatmentId))?.name,performedAt:row.performedAt,
+          eligible:!blockedReason,blockedReason});
+      }
+      return candidates;
+    })():[];
   const editContext=includeEditContext&&user.role==='OWNER'?await invoiceContentContext(user.spaId,invoice):undefined;
-  const adjustments=invoice.financialRevision||invoice.lastAdjustmentId ? await InvoiceAdjustment.find({...scope,invoiceId:invoice._id}).select('mode actorId reason createdAt before after delta receiptId reconciliation.receiptChanges reconciliation.createdReceiptReversals reconciliation.changedFields reconciliation.content.serviceCorrections reconciliation.content.before reconciliation.content.after reconciliation.content.displayBefore reconciliation.content.displayAfter reconciliation.content.stockChanges reconciliation.content.planChanges').sort({createdAt:1,_id:1}).lean() : [];
+  const adjustments=invoice.financialRevision||invoice.lastAdjustmentId ? await InvoiceAdjustment.find({...scope,invoiceId:invoice._id}).select('mode actorId reason createdAt before after delta receiptId reconciliation.receiptChanges reconciliation.createdReceiptReversals reconciliation.returnedTreatmentUses reconciliation.changedFields reconciliation.content.serviceCorrections reconciliation.content.before reconciliation.content.after reconciliation.content.displayBefore reconciliation.content.displayAfter reconciliation.content.stockChanges reconciliation.content.planChanges').sort({createdAt:1,_id:1}).lean() : [];
   const adjustmentPeople=adjustments.length?await User.find({...scope,_id:{$in:adjustments.map(a=>a.actorId)}}).select('name').lean():[];
-  return { editContext,adjustmentContext,canAdjustInvoice:user.role==='OWNER',canCorrectPerformedServices,adjustments:adjustments.map(a=>({...a,actorName:adjustmentPeople.find(p=>String(p._id)===String(a.actorId))?.name||'Chủ spa'})), handling, payments, giftCards, treatments:packages.filter(p=>String(p.invoiceId)===String(invoice._id)), treatment: packages.find(p=>String(p.invoiceId)===String(invoice._id)) || null, invoice: { ...invoice, serviceItems, treatmentSessions, performerName: performer?.name }, customer, gifts, signature: canSeeSignature ? use?.signature || null : null,
+  return { editContext,adjustmentContext,returnUseCandidates,canAdjustInvoice:user.role==='OWNER',canCorrectPerformedServices,adjustments:adjustments.map(a=>({...a,actorName:adjustmentPeople.find(p=>String(p._id)===String(a.actorId))?.name||'Chủ spa'})), handling, payments, giftCards, treatments:packages.filter(p=>String(p.invoiceId)===String(invoice._id)), treatment: packages.find(p=>String(p.invoiceId)===String(invoice._id)) || null, invoice: { ...invoice, serviceItems, treatmentSessions, performerName: performer?.name }, customer, gifts, signature: canSeeSignature ? use?.signature || null : null,
     canCompleteService: !!(invoice.status !== 'CANCELLED' && (user.role === 'OWNER' || user.cashier) && !invoice.performedAt && !invoice.appointmentId && !invoice.treatmentUseId&&!invoice.treatmentSessions?.length&&(invoice.serviceId||invoice.serviceItems?.length) && (!invoice.kind || invoice.kind === 'SERVICE') && packages.every(p=>p.status==='CANCELLED'&&(p.packageType==='TIME'?p.usedSessions===0:Number.isSafeInteger(p.totalSessions)&&Number.isSafeInteger(p.remaining)&&p.totalSessions===p.remaining&&!p.usedSessions))),
     signatures: await Promise.all(signatures.map(async s => ({ id: s._id, signature: await readTreatmentSignature(user,s), sessionNumber: s.sessionNumber,
       packageName: invoice.treatmentSessions?.find((item: {treatmentUseId:unknown;name?:string})=>String(item.treatmentUseId)===String(s._id))?.name || packages.find(p => String(p._id) === String(s.treatmentId))?.name,

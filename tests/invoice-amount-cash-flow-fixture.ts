@@ -77,7 +77,8 @@ function aggregate(rows: any[], pipeline: any[]) {
       const model = allModels.find(model => model.collection.name === stage.$unionWith.coll)!;
       assert.ok(model);
       rows = rows.concat(aggregate(clone(state[model.modelName]), stage.$unionWith.pipeline));
-    } else if (stage.$sort) rows.sort((a, b) => String(a._id).localeCompare(String(b._id)));
+    } else if (stage.$lookup && rows.length === 0) rows = [];
+    else if (stage.$sort) rows.sort((a, b) => String(a._id).localeCompare(String(b._id)));
     else assert.fail('Unsupported fixture aggregation stage');
   }
   return rows;

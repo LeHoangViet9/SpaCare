@@ -5,8 +5,10 @@ import { isWriteFrozen, maintenanceResponse } from './lib/write-freeze.ts';
 export function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   const sessionToken = request.cookies.get('spacare_session')?.value;
+  const writeFrozen = isWriteFrozen();
 
-  if (isWriteFrozen() && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) {
+  const isTenantLogin = pathname === '/api/auth/login' && request.method === 'POST';
+  if (writeFrozen && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && !isTenantLogin) {
     return maintenanceResponse(request.headers.get('x-request-id') || undefined);
   }
 
@@ -14,7 +16,14 @@ export function middleware(request: NextRequest) {
   const isWorkspace = pathname === '/workspace' || pathname.startsWith('/workspace/');
   const isCustomer = pathname === '/customer' || pathname.startsWith('/customer/');
 
-  if (isWriteFrozen() && pathname !== '/maintenance' && (isWorkspace || isCustomer || pathname === '/booking')) {
+  const canLoadWorkspacePage = isWorkspace && request.method === 'GET';
+  // Server Actions are POSTs to the page URL. Reject these requests at the
+  // middleware boundary instead of rewriting them to another route.
+  if (writeFrozen && isWorkspace && !canLoadWorkspacePage) {
+    return maintenanceResponse(request.headers.get('x-request-id') || undefined);
+  }
+
+  if (writeFrozen && pathname !== '/maintenance' && (isCustomer || pathname === '/booking')) {
     return NextResponse.rewrite(new URL('/maintenance', request.url));
   }
 

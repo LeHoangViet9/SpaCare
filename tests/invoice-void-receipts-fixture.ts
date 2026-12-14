@@ -103,6 +103,7 @@ add(StockMovement,{checkoutInvoiceId:stocked._id,productId:product._id,direction
 const plan=add(Treatment,{invoiceId:stocked._id,customerId:customer,serviceId:service,name:'Untouched history',totalSessions:5,remaining:5,status:'ACTIVE'});
 const commission=add(Commission,{invoiceId:stocked._id,customerId:customer,serviceId:service,staffId:tech,staffName:'Technician',amount:50000,earnedAt:new Date().toISOString(),sourceType:'INVOICE',sourceId:stocked._id});
 const payroll=add(Payroll,{staffId:tech,month:spaDay().slice(0,7),status:'PAID',commissionIds:[commission._id],commissionTotal:50000,total:50000}),payrollBefore=clone(payroll);
+commission.payrollId=payroll._id;
 req=await commit({...input(stocked,[stockWrong.payment._id]),stockHandling:'RETURN',entitlementHandling:'CANCEL_REMAINING'});req.data.mistakenReceiptsConfirmed=true;
 const allBefore=clone(state);fail='Audit';await assert.rejects(call('applyInvoiceAdjustment',req.data,req.key),/INJECTED_Audit/);fail='';assert.deepEqual(state,allBefore);
 await call('applyInvoiceAdjustment',req.data,req.key);assert.equal(state.Product.find(p=>p._id===product._id).stock,10);assert.equal(state.Treatment.find(p=>p._id===plan._id).status,'CANCELLED');assert.equal(state.Commission.find(p=>p._id===commission._id).amount,50000);assert.deepEqual(state.Payroll.find(p=>p._id===payroll._id),payrollBefore);assert.equal(state.InvoiceLineCommission.filter(p=>p.invoiceId===stocked._id).reduce((n,p)=>n+p.amount,0),-50000);

@@ -1,5 +1,22 @@
 # SpaCare — Mô hình dữ liệu
 
+## Adjustment hoàn bù lượt liệu trình và chuyển khách an toàn — 08/12/2026
+
+CONFIRMED theo `BR-INV-CORRECT-VOID-002`. Thêm collection append-only `TreatmentUseAdjustment`:
+
+Action `treatment` tạo gói có `totalSessions` và lưu `packageType: SESSIONS`; hồ sơ lịch sử thiếu loại gói không được tự bổ sung.
+
+- `spaId`, `treatmentUseId`, `treatmentId`, `invoiceId`, `actorId`, `reason`, `kind: SESSION_RESTORATION`, `effectiveUseDelta: -1`, `before`, `after`, timestamps. Các projection chỉ trừ lượt khi toàn bộ liên kết nguồn và actor cùng spa hợp lệ, không trùng; dữ liệu thiếu/sai giữ nguyên lượt đã dùng và khóa thao tác nhạy cảm để OWNER đối soát.
+- Unique index `{spaId:1,treatmentUseId:1}` chống hoàn cùng lượt kể cả idempotency key khác; index đọc `{spaId,treatmentId,createdAt:-1}` và `{spaId,invoiceId,createdAt:-1}`.
+- Không update/delete `TreatmentUse` gốc. `Treatment.remaining`/`usedSessions` được điều chỉnh cùng adjustment trong transaction sau khi recheck quota nền, counter và toàn bộ lượt/adjustment của liệu trình. Số lượt hiệu lực là lượt gốc trừ adjustment hợp lệ; số thứ tự lịch sử vẫn tăng theo lượt gốc để không trùng sau hoàn.
+- Fail-closed: SESSIONS cần quota ban đầu xác định, counter hợp lệ và khớp số lượt hiệu lực; opening balance chỉ qua khi `openingRemaining`, `remaining`, `usedSessions` và lịch sử liên tục chứng minh cùng counter. TIME cần duration/start/end/usedSessions hợp lệ và lịch sử số thứ tự liên tục. Mọi adjustment phải liên kết đúng lượt/liệu trình/hóa đơn nguồn. Appointment được kiểm tra theo ID trực tiếp và tham chiếu cùng spa qua `treatmentId`/`treatmentIds`; thiếu bằng chứng lịch hẹn hoặc gặp lịch chưa hủy chặn hoàn buổi. Thiếu hoặc lệch dữ liệu trả 409, không ghi adjustment/counter. Chữ ký, bằng chứng, hóa đơn SESSION đã thực hiện, ảnh hưởng tài chính hoặc ledger hoa hồng chặn luồng thông thường; hóa đơn SESSION phải cùng spa, khớp lượt và đã CANCELLED.
+- `InvoiceAdjustment.reconciliation.returnedTreatmentUses[]` lưu ID lượt, tên gói để hiển thị lịch sử, snapshot counter hiệu lực trước/sau; `returnUseEvidence[]` lưu bằng chứng hóa đơn liên kết để preview/apply phát hiện dữ liệu stale. `packageName` chỉ ở reconciliation, không thuộc schema `TreatmentUseAdjustment`. `Audit.details.reconciliation` giữ cùng bằng chứng. InvoiceAdjustment và Audit giữ lý do, actor, thời điểm và invoice trước/sau.
+- Báo cáo buổi nhân viên trừ adjustment đúng một lần khi cùng `spaId`, actor còn tham chiếu trong spa, lượt/liệu trình/hóa đơn nguồn khớp và delta là `-1`; adjustment thiếu/sai/trùng không làm giảm tổng. Không thay đổi TreatmentUse gốc.
+
+J1 — theo OWNER: luồng ghi TreatmentUse hiện tại luôn ghi lượt đã xác nhận thực hiện và không có schema/evidence được xác nhận cho lượt chưa thực hiện. Vì vậy restoration bị khóa cho mọi TreatmentUse hiện có; không sửa TreatmentUse hoặc counter để ép khớp. Appointment validation yêu cầu liên kết trực tiếp/cùng treatment khớp spa, customer và service, trạng thái CANCELLED cùng lý do khớp Audit hủy. Chỉ mở lại restoration sau khi OWNER xác nhận một nguồn evidence chưa thực hiện và luồng tạo/audit tương ứng.
+
+CORRECT đổi khách chỉ khi không còn tham chiếu phụ thuộc cần chuyển/đối soát (khoản thu/cọc/thẻ, lịch, lượt, hoa hồng, quà, kho, chuyển sổ hoặc chuỗi chứng từ). Khi hợp lệ, cập nhật `Invoice.customerId` và mọi `Treatment.customerId` chưa dùng cùng transaction; snapshot before/after giữ khách cũ/mới. Mọi tham chiếu được kiểm tra lại cùng spa.
+
 ## Ngày nghiệp vụ và nguồn lương — 01/12/2026 (cập nhật 02/12/2026)
 
 Không thêm collection/field/index hoặc migration. Contract hiện có: Invoice.createdAt là ngày hóa đơn (issuedOn chuẩn hóa 12:00 Việt Nam), recordedAt là thời điểm nhập, performedAt là thực hiện. Commission/InvoiceLineCommission/SaleCommission/SharedSaleCommission.earnedAt quyết định kỳ lương; khoản mới và điều chỉnh chưa gắn snapshot chốt lương luôn bám theo ngày nghiệp vụ hóa đơn, không tự đẩy sang tháng kế tiếp chỉ vì có bản ghi Payroll APPROVED/PAID. Chỉ khi ledger gốc của hóa đơn thực sự thuộc snapshot đã chốt (`payrollId` trỏ về payroll không phải `DRAFT`, hoặc ID nằm trong `commissionIds`/`invoiceLineCommissionIds`/`saleCommissionIds`/`sharedSaleCommissionIds` của payroll `APPROVED`/`PAID`) thì mới khóa chuyển kỳ và đẩy bút toán bù sang sau các kỳ đã có snapshot thực tế (`isSettledPayrollSnapshot` / `settledPayrollIdsIn`). Reperiod chỉ đổi earnedAt/updatedAt của ledger chưa chốt trong transaction Control; giữ _id/createdAt/amount/source và tất cả dấu thời gian nghiệp vụ khác. Payroll `DRAFT` và các bản ghi `APPROVED`/`PAID` cũ không có bằng chứng ledger snapshot giữ nguyên dữ liệu lưu trữ trong DB; khi đọc GET (`readPayroll` / `salaryOverviewRows`), bảng lương dự kiến/động được tính trực tiếp từ ledger theo `earnedAt`, còn snapshot đã chốt thực sự được bảo toàn nguyên vẹn. Chi tiết [INVOICE_BUSINESS_DATE.md](INVOICE_BUSINESS_DATE.md).
@@ -98,7 +115,7 @@ PROPOSED kỹ thuật theo BR-INV-TECH-UI-001 CONFIRMED: không đổi schema/in
 
 ## Phạm vi nội dung form sửa — 08/11/2026
 
-PROPOSED kỹ thuật theo BR-INV-EDIT-SCOPE-001 CONFIRMED: không đổi schema/index/migration. editContext.client.customerId còn là dữ liệu nguồn bất biến/khả năng tương thích; patch mới luôn bỏ customerId. Backend không có nhánh gán khách mới từ content. Danh sách phần sửa lấy từ serviceItems/productItems/packageItems canonical gốc, gồm cách đọc một dòng legacy đã có; treatmentSessions và gói thiếu giá vẫn là lịch sử chỉ xem, không được suy thành gói mới để bán. Snapshot/audit/ledger và việc tính tổng, công nợ, trạng thái giữ cơ chế hiện có.
+Lịch sử triển khai theo BR-INV-EDIT-SCOPE-001: trước đây không chuyển khách. Quy tắc này được mở có điều kiện bởi `BR-INV-CORRECT-VOID-002`; xem thiết kế dữ liệu và guard hiện hành ở phần đầu tài liệu. Các giới hạn loại dòng/nguồn lịch sử vẫn giữ nguyên.
 
 ## Liên kết đảo khoản thu khi hủy — 08/11/2026
 

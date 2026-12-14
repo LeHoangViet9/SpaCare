@@ -1,5 +1,6 @@
 import {withFixtureProductSeller} from './product-seller-input';
 import {invoiceBusinessDateIntegration} from './invoice-business-date-integration';
+import {invoiceAdjustmentBusinessDateIntegration} from './invoice-adjustment-business-date-integration';
 import {availableFixtureStaffPhone,staffPhoneIntegration} from './staff-phone-integration';
 import { platformAdminIntegration } from './platform-admin-integration';
 import {platformImportIntegration} from './platform-import-integration';
@@ -38,7 +39,7 @@ import { readWorkspace } from '../src/lib/workspace-read';
 import { readInvoice } from '../src/lib/invoice-read';
 import { readCustomerHistory } from '../src/lib/customer-history';
 import { readPayroll, payrollQuery } from '../src/lib/payroll-read';
-import { monthBounds } from '../src/lib/payroll-rules';
+import { monthBounds, payrollCommissionPeriod } from '../src/lib/payroll-rules';
 import { workspaceQuery } from '../src/lib/workspace-query';
 import { reservePublicBooking } from '../src/lib/public-booking';
 import { platformSpaOperation } from '../src/lib/platform-spas';
@@ -46,6 +47,7 @@ import type { PlatformActor } from '../src/lib/platform-auth';
 import { GET as productImageGET } from '../src/app/api/product-images/[id]/route';
 import { Notification, ActivityNotification, Session, PlatformAdmin, PlatformAudit, PlatformRequest } from '../src/lib/models';
 import { assertConnectedServerIdentity, assertIntegrationEnvironment, inspectIntegrationSchema } from './integration-safety';
+import { cleanupIntegrationFixtures, finalizeIntegrationRun } from './integration-cleanup';
 
 async function scopedTransactionSnapshot(spaId:mongoose.Types.ObjectId){
   const rows:Record<string,unknown>={};
@@ -55,11 +57,13 @@ async function scopedTransactionSnapshot(spaId:mongoose.Types.ObjectId){
 
 test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và chốt ngày', async t => {
   // Fail closed before the MongoDB driver is allowed to create a connection.
-  const target = assertIntegrationEnvironment(process.env);
-  await connect();
   let spaId: mongoose.Types.ObjectId | undefined;
   const extraSpaIds: mongoose.Types.ObjectId[] = [];
+  let hasPrimaryError = false;
+  let primaryError: unknown;
   try {
+    const target = assertIntegrationEnvironment(process.env);
+    await connect();
     // Both checks are read-only and must pass before the first fixture mutation.
     await assertConnectedServerIdentity(mongoose.connection, target);
     await inspectIntegrationSchema(mongoose.connection, allModels);
@@ -106,7 +110,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const service = await Service.create({spaId,name:'Old entitlement',price:100000,active:true});
       const replacement = await Service.create({spaId,name:'New entitlement',price:200000,active:true});
       const bill = await Invoice.create({spaId,customerId:customer._id,serviceId:service._id,kind:'PACKAGE',description:'Original purchase',total:100000,paid:100000,status:'PAID'});
-      const plan = await Treatment.create({spaId,customerId:customer._id,invoiceId:bill._id,serviceId:service._id,name:'Original plan',totalSessions:5,remaining:3,status:'ACTIVE'});
+      const plan = await Treatment.create({spaId,customerId:customer._id,invoiceId:bill._id,serviceId:service._id,name:'Original plan',packageType:'SESSIONS',totalSessions:5,remaining:3,status:'ACTIVE'});
       const use = await TreatmentUse.create({spaId,treatmentId:plan._id,actorId:staff._id,staffId:staff._id,performedAt:new Date(),sessionNumber:1,signature:signed,snapshot:'immutable original snapshot',digest:'original'});
       const cash = await CashEntry.create({spaId,customerId:customer._id,actorId:owner._id,amount:100000,direction:'IN',method:'CASH',kind:'PAYMENT',day:spaDay()});
       const receipt = await Payment.create({spaId,invoiceId:bill._id,receiptId:cash._id,amount:100000});
@@ -152,10 +156,9 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       assert.equal(profile.canEditTreatments,true);assert.equal(profile.rows[0].recordedUseCount,1);assert.equal(profile.rows[0].adjustments.length,2);
       assert.ok(profile.editablePackageTemplates.some(row=>String(row._id)===String(chosen._id)));
       assert.equal((await readCustomerHistory({...employee,id:String(cashier._id),cashier:true},String(customer._id),'treatments',1)).editablePackageTemplates.length,0);
-      const next=await call('use',{treatmentId:String(plan._id),staffId:String(staff._id),remainingBefore:6});
-      const nextUse=await TreatmentUse.findById(next.id);
-      assert.equal(nextUse!.sessionNumber,3);
-      assert.equal(JSON.parse(nextUse!.snapshot!).name,chosen.name);
+      await assert.rejects(call('use',{treatmentId:String(plan._id),staffId:String(staff._id),remainingBefore:6}),(e:any)=>e.status===409&&/Counter liệu trình không khớp lịch sử/.test(e.message));
+      assert.equal(await TreatmentUse.countDocuments({spaId,treatmentId:plan._id}),1,'mismatched legacy counter must not create or renumber a use');
+      assert.equal((await Treatment.findById(plan._id))!.remaining,6,'the owner edit is preserved without automatic counter repair');
       assert.equal(await history(),before);
     });
     await t.test('treatment edit preview count matches historical uses when Treatment counters are stale',async()=>{
@@ -1738,7 +1741,7 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
     assert.equal(await CashEntry.countDocuments({ spaId }), cashBeforeDeposit+1);
     await assert.rejects(operate(employee, 'cash', { direction: 'IN', amount: 1000, method: 'CASH', note: 'Không được phép' }, randomUUID()));
     await assert.rejects(call('invoice', { customerId: String(new mongoose.Types.ObjectId()), serviceId: service.id }));
-    const treatment = await call('treatment', { invoiceId: invoice.id, name: 'Gói một buổi', totalSessions: 1 });
+    const treatment = await call('treatment', { invoiceId: invoice.id, name: 'Gói một buổi', packageType:'SESSIONS', totalSessions: 1 });
     await assert.rejects(call('use', { treatmentId: treatment.id, method: 'ALTERNATIVE', reason: '', evidenceReference: 'MSG-001' }));
     const uses = await Promise.allSettled([1, 2].map(() => call('use', { treatmentId: treatment.id, signature: signed, remainingBefore: 1, staffId:actor.id })));
     assert.equal(uses.filter(r => r.status === 'fulfilled').length, 1);
@@ -2423,7 +2426,8 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       await call('completeInvoiceService', { id: extraBill.id, staffId: who.id });
       const extraCommission=(await InvoiceLineCommission.findOne({spaId,invoiceId:extraBill.id}))!;
       assert.equal(String(extraCommission.staffId),who.id);
-      await assert.rejects(call('approvePayroll', { id: draft.id, expectedTotal: original.total }), status(409));
+      await assert.rejects(call('approvePayroll', { id: draft.id, expectedTotal: original.total }), /Số tiền đã thay đổi/i,
+        'approval with a newly earned unassigned commission must reach the stale amount guard');
       const afterRejectedApproval=await InvoiceLineCommission.find({_id:{$in:original.invoiceLineCommissionIds}}).lean();
       assert.ok(afterRejectedApproval.every((row:any)=>!row.payrollId),'a failed approval must roll back every payrollId assignment');
       assert.equal((await InvoiceLineCommission.findById(extraCommission._id))!.payrollId,undefined,'failed approval must leave the newly earned line pending');
@@ -2441,17 +2445,26 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       // It may retain that owner, but may never claim a ledger assigned to another payroll.
       const retryOwnedLineId=refreshed.invoiceLineCommissionIds[0];
       const otherPayrollStaff=await User.create({spaId,name:'Other payroll owner',email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role:'STAFF'});
-      const otherPayroll=await Payroll.create({spaId,staffId:otherPayrollStaff._id,staffName:otherPayrollStaff.name,month,baseSalary:0,commissionTotal:0,total:0,commissionIds:[],invoiceLineCommissionIds:[retryOwnedLineId],status:'APPROVED',approvedBy:actor.id,approvedAt:new Date()});
+      const otherPayroll=await Payroll.create({spaId,staffId:otherPayrollStaff._id,staffName:otherPayrollStaff.name,month,baseSalary:0,commissionTotal:0,total:0,commissionIds:[],invoiceLineCommissionIds:[retryOwnedLineId],status:'DRAFT'});
       const assignedToOtherPayroll=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:{$exists:false}},{$set:{payrollId:otherPayroll._id}});
       assert.equal(assignedToOtherPayroll.matchedCount,1);
       const draftBeforeForeignOwnerReject=(await Payroll.findById(draft.id))!.toObject();
-      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/Số tiền đã thay đổi/i);
+      // The draft is intentionally stale only in the earlier, unassigned extra
+      // commission case. This separate corrupted ownership case must fail at
+      // strict snapshot validation before the amount guard.
+      await assert.rejects(call('approvePayroll',{id:draft.id,expectedTotal:refreshed.total}),/Payroll và ledger hoa hồng không khớp nhân viên hoặc kỳ/i);
       assert.deepEqual((await Payroll.findById(draft.id))!.toObject(),draftBeforeForeignOwnerReject,'approval must leave the draft unchanged when a snapshot ledger belongs to another payroll');
       assert.ok((await Payroll.findById(otherPayroll._id))!.invoiceLineCommissionIds.some((id:any)=>String(id)===String(retryOwnedLineId)),'foreign payroll snapshot retains the ledger ID');
       assert.equal(String((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId),String(otherPayroll._id),'rejected approval must not reassign a ledger from another payroll');
       const releasedForeignOwner=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:otherPayroll._id},{$unset:{payrollId:1}});
       assert.equal(releasedForeignOwner.matchedCount,1);
       assert.equal((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId,undefined);
+      // The deliberately malformed owner was a mutable DRAFT projection. Clear
+      // its stale membership before assigning the ledger to the real draft;
+      // closed APPROVED/PAID snapshots must never be rewritten this way.
+      const releasedForeignDraftSnapshot=await Payroll.updateOne({spaId,_id:otherPayroll._id,status:'DRAFT'},{$pull:{invoiceLineCommissionIds:retryOwnedLineId}});
+      assert.equal(releasedForeignDraftSnapshot.matchedCount,1);
+      assert.ok(!(await Payroll.findById(otherPayroll._id))!.invoiceLineCommissionIds.some((id:any)=>String(id)===String(retryOwnedLineId)));
       const claimedForSameDraft=await InvoiceLineCommission.updateOne({_id:retryOwnedLineId,spaId,payrollId:{$exists:false}},{$set:{payrollId:refreshed._id}});
       assert.equal(claimedForSameDraft.matchedCount,1);
       assert.equal(String((await InvoiceLineCommission.findById(retryOwnedLineId))!.payrollId),String(refreshed._id));
@@ -2559,17 +2572,83 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
         const invoice=(await Invoice.findById(bill.id))!;
         const line=(await InvoiceLineCommission.findOne({spaId,invoiceId:bill.id}))!;
         const month=new Date(prior);month.setMonth(month.getMonth()-offset);
-        await Payroll.create({spaId,staffId:person._id,staffName:person.name,month:month.toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).slice(0,7),baseSalary:4000000,earnedBase:4000000,commissionTotal:12000,serviceCommissionTotal:12000,saleCommissionTotal:0,commissionCount:1,commissionIds:[line._id],bonus:0,deductions:0,total:4012000,note:'Legacy '+statusValue,status:statusValue});
-        const beforeInvoice=JSON.stringify(invoice.toObject());const beforeLine=JSON.stringify(line.toObject());
+        const payrollMonth=month.toLocaleDateString('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).slice(0,7);
+        const earnedAt=new Date(`${payrollMonth}-15T12:00:00+07:00`);
+        // Model the real source period and the legacy snapshot field used before
+        // invoiceLineCommissionIds existed; the ledger still links to that one
+        // exact payroll, as approvePayroll/payPayroll do in production.
+        await Invoice.updateOne({spaId,_id:invoice._id},{$set:{createdAt:earnedAt}},{timestamps:false,overwriteImmutable:true});
+        await InvoiceLineCommission.updateOne({spaId,_id:line._id},{$set:{earnedAt}});
+        const payrollId=new mongoose.Types.ObjectId();
+        const payroll=await Payroll.create({_id:payrollId,spaId,staffId:person._id,staffName:person.name,month:payrollMonth,baseSalary:4000000,earnedBase:4000000,commissionTotal:12000,serviceCommissionTotal:12000,saleCommissionTotal:0,commissionCount:1,commissionIds:[line._id],bonus:0,deductions:0,total:4012000,note:'Legacy '+statusValue,status:statusValue,approvedBy:owner._id,approvedAt:earnedAt,...(statusValue==='PAID'?{paidBy:owner._id,paidAt:earnedAt}:{})});
+        if(statusValue==='PAID'){
+          const receipt=await CashEntry.create({spaId,payrollId:payroll._id,employeeId:person._id,amount:payroll.total,direction:'OUT',method:'CASH',kind:'PAYROLL',day:payrollMonth+'-15',actorId:owner._id,note:'Legacy paid payroll'});
+          await Payroll.updateOne({spaId,_id:payroll._id},{$set:{receiptId:receipt._id}});
+        }
+        await InvoiceLineCommission.updateOne({spaId,_id:line._id},{$set:{payrollId:payroll._id}});
+        const linkedLine=(await InvoiceLineCommission.findById(line._id))!;
+        const linkedSnapshot=(await Payroll.findById(payroll._id))!;
+        assert.equal(String(linkedLine.spaId),String(spaId));assert.equal(String(linkedLine.staffId),String(person._id));
+        assert.equal(spaDay(linkedLine.earnedAt).slice(0,7),payrollMonth);
+        assert.equal(String(linkedLine.payrollId),String(linkedSnapshot._id));
+        assert.equal(String(linkedSnapshot.spaId),String(spaId));assert.equal(String(linkedSnapshot.staffId),String(person._id));
+        assert.equal(linkedSnapshot.month,payrollMonth);assert.equal(linkedSnapshot.status,statusValue);
+        assert.equal(linkedSnapshot.commissionIds.filter((id:any)=>String(id)===String(line._id)).length,1);
+        assert.equal(linkedSnapshot.invoiceLineCommissionIds.filter((id:any)=>String(id)===String(line._id)).length,0);
+        assert.equal(await Payroll.countDocuments({spaId,staffId:person._id,month:payrollMonth,status:'DRAFT'}),0);
+        const beforeInvoice=JSON.stringify((await Invoice.findById(invoice._id))!.toObject());const beforeLine=JSON.stringify((await InvoiceLineCommission.findById(line._id))!.toObject());
+        const beforePayroll=JSON.stringify((await Payroll.findById(payroll._id))!.toObject());
         const auditCount=await Audit.countDocuments({spaId,targetId:invoice._id});
+        const assertSettledStateUnchanged=async()=>{
+          assert.equal(JSON.stringify((await Invoice.findById(invoice._id))!.toObject()),beforeInvoice);
+          assert.equal(JSON.stringify((await InvoiceLineCommission.findById(line._id))!.toObject()),beforeLine);
+          assert.equal(JSON.stringify((await Payroll.findById(payroll._id))!.toObject()),beforePayroll);
+          assert.equal(await Audit.countDocuments({spaId,targetId:invoice._id}),auditCount);
+        };
         const correction={id:bill.id,expectedUpdatedAt:invoice.updatedAt.toISOString(),description:invoice.description,total:invoice.total,reason:'Legacy settled must block'};
         for(const [action,data] of [['updateInvoice',correction],['cancelInvoice',{id:bill.id,expectedUpdatedAt:invoice.updatedAt.toISOString(),reason:correction.reason}],['deleteInvoice',{id:bill.id,expectedUpdatedAt:invoice.updatedAt.toISOString(),reason:correction.reason,confirmDelete:true}]] as const) {
           await assert.rejects(call(action,data),status(409));
-          assert.equal(JSON.stringify((await Invoice.findById(invoice._id))!.toObject()),beforeInvoice);
-          assert.equal(JSON.stringify((await InvoiceLineCommission.findById(line._id))!.toObject()),beforeLine);
+          await assertSettledStateUnchanged();
         }
-        assert.equal(await Audit.countDocuments({spaId,targetId:invoice._id}),auditCount);
-        assert.equal((await InvoiceLineCommission.findById(line._id))!.payrollId,undefined);
+        const sameMonthDateOnly={...correction,issuedOn:`${payrollMonth}-01`};
+        await assert.rejects(call('updateInvoice',sameMonthDateOnly),status(409));
+        await assertSettledStateUnchanged();
+        assert.equal(String((await InvoiceLineCommission.findById(line._id))!.payrollId),String(payroll._id));
+
+        // Use a service-level Commission ledger so updateInvoice reaches the
+        // settled-snapshot guard instead of its earlier line-commission guard.
+        const settledServiceStaff=await User.create({spaId,name:`Settled service ledger ${statusValue}`,email:randomUUID()+'@example.test',passwordHash:hashPassword(randomUUID()),role:'STAFF',baseSalary:4000000});
+        const settledServiceMonth=priorMonth;
+        const serviceLedgerDate=new Date(`${settledServiceMonth}-02T12:00:00+07:00`);
+        const settledServiceInvoice=await Invoice.create({spaId,customerId:customer.id,serviceId:lineService.id,kind:'SERVICE',description:'Settled service commission invoice',total:100000,paid:0,status:'OPEN',createdAt:serviceLedgerDate});
+        const serviceLedger=await Commission.create({spaId,staffId:settledServiceStaff._id,staffName:settledServiceStaff.name,serviceId:lineService.id,serviceName:lineService.name,customerId:customer.id,invoiceId:settledServiceInvoice._id,category:'SERVICE',sourceType:'INVOICE',sourceId:settledServiceInvoice._id,amount:12000,earnedAt:serviceLedgerDate});
+        const servicePayroll=await Payroll.create({spaId,staffId:settledServiceStaff._id,staffName:settledServiceStaff.name,month:settledServiceMonth,baseSalary:4000000,earnedBase:4000000,commissionTotal:12000,serviceCommissionTotal:12000,saleCommissionTotal:0,commissionCount:1,commissionIds:[serviceLedger._id],bonus:0,deductions:0,total:4012000,status:statusValue,approvedBy:owner._id,approvedAt:serviceLedgerDate,...(statusValue==='PAID'?{paidBy:owner._id,paidAt:serviceLedgerDate}:{})});
+        if(statusValue==='PAID'){
+          const servicePayrollReceipt=await CashEntry.create({spaId,payrollId:servicePayroll._id,employeeId:settledServiceStaff._id,amount:servicePayroll.total,direction:'OUT',method:'CASH',kind:'PAYROLL',day:settledServiceMonth+'-02',actorId:owner._id,note:'Settled service commission fixture'});
+          await Payroll.updateOne({spaId,_id:servicePayroll._id},{$set:{receiptId:servicePayrollReceipt._id}});
+        }
+        serviceLedger.payrollId=servicePayroll._id;await serviceLedger.save();
+        assert.equal(String(serviceLedger.spaId),String(spaId));assert.equal(String(serviceLedger.staffId),String(settledServiceStaff._id));
+        assert.equal(spaDay(serviceLedger.earnedAt).slice(0,7),settledServiceMonth);
+        assert.equal(String(serviceLedger.payrollId),String(servicePayroll._id));
+        assert.equal(String(servicePayroll.spaId),String(spaId));assert.equal(String(servicePayroll.staffId),String(settledServiceStaff._id));
+        assert.equal(servicePayroll.month,settledServiceMonth);assert.equal(servicePayroll.status,statusValue);
+        assert.equal(servicePayroll.commissionIds.filter((id:any)=>String(id)===String(serviceLedger._id)).length,1);
+        assert.equal(await InvoiceLineCommission.countDocuments({spaId,invoiceId:settledServiceInvoice._id}),0);
+        const settledServiceBefore={invoice:JSON.stringify((await Invoice.findById(settledServiceInvoice._id))!.toObject()),ledger:JSON.stringify((await Commission.findById(serviceLedger._id))!.toObject()),payroll:JSON.stringify((await Payroll.findById(servicePayroll._id))!.toObject()),audit:await Audit.countDocuments({spaId,targetId:settledServiceInvoice._id})};
+        const assertServiceSettlementUnchanged=async()=>{
+          assert.equal(JSON.stringify((await Invoice.findById(settledServiceInvoice._id))!.toObject()),settledServiceBefore.invoice);
+          assert.equal(JSON.stringify((await Commission.findById(serviceLedger._id))!.toObject()),settledServiceBefore.ledger);
+          assert.equal(JSON.stringify((await Payroll.findById(servicePayroll._id))!.toObject()),settledServiceBefore.payroll);
+          assert.equal(await Audit.countDocuments({spaId,targetId:settledServiceInvoice._id}),settledServiceBefore.audit);
+        };
+        const settledGuard=(error:any)=>error.status===409&&/Hoa hồng đã thuộc bảng lương duyệt\/đã chi/.test(error.message);
+        const serviceContentEdit={id:String(settledServiceInvoice._id),expectedUpdatedAt:(await Invoice.findById(settledServiceInvoice._id))!.updatedAt.toISOString(),description:'Attempted content edit',total:100000,reason:'Settled service ledger must block'};
+        await assert.rejects(call('updateInvoice',serviceContentEdit),settledGuard);
+        await assertServiceSettlementUnchanged();
+        const serviceDateOnly={...serviceContentEdit,description:settledServiceInvoice.description,issuedOn:`${settledServiceMonth}-01`};
+        await assert.rejects(call('updateInvoice',serviceDateOnly),settledGuard);
+        await assertServiceSettlementUnchanged();
       }
 
       const crossTenantBill=await call('serviceInvoice',{customerId:customer.id,items:[{serviceId:lineService.id,total:100000,performerId:String(person._id)}]});
@@ -2591,9 +2670,51 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       const payrollPreviewBill=await call('serviceInvoice',{customerId:customer.id,items:[{serviceId:lineService.id,total:100000,performerId:String(person._id)}]});
       const payrollPreviewLine=(await InvoiceLineCommission.findOne({spaId,invoiceId:payrollPreviewBill.id}))!;
 
-      const draft=await call('savePayroll',{staffId:String(person._id),month:currentMonth,bonus:0,deductions:0,note:''});
+      assert.equal(payrollPreviewLine.payrollId,undefined,'a newly earned line enters payroll as unassigned');
+      assert.equal(await Payroll.countDocuments({spaId,staffId:person._id,month:currentMonth,status:'DRAFT'}),0,'no prior draft owns this employee/month');
+      // Capture exactly the candidates pendingCommissions can load before savePayroll.
+      // Include every ledger family and every same-spa payroll snapshot so a strict
+      // resolver failure reports the concrete relationship without production logging.
+      const candidateFilter={spaId,staffId:person._id,...payrollCommissionPeriod({},currentMonth),cancelledAt:{$exists:false}};
+      const commissionCandidates=await Commission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const lineCandidates=await InvoiceLineCommission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const saleCandidates=await SaleCommission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const sharedSaleCandidates=await SharedSaleCommission.find(candidateFilter).select('_id spaId staffId earnedAt payrollId').sort({_id:1}).lean();
+      const payrollCandidates=await Payroll.find({spaId}).select('_id spaId staffId month status commissionIds invoiceLineCommissionIds saleCommissionIds sharedSaleCommissionIds').sort({_id:1}).lean();
+      const candidateRows=[
+        ...commissionCandidates.map((ledger:any)=>({ledgerType:'Commission',ledger})),
+        ...lineCandidates.map((ledger:any)=>({ledgerType:'InvoiceLineCommission',ledger})),
+        ...saleCandidates.map((ledger:any)=>({ledgerType:'SaleCommission',ledger})),
+        ...sharedSaleCandidates.map((ledger:any)=>({ledgerType:'SharedSaleCommission',ledger})),
+      ];
+      const snapshotIds=(type:string,payroll:any)=>type==='Commission'?(payroll.commissionIds||[]).map(String)
+        :type==='InvoiceLineCommission'?[...(payroll.commissionIds||[]),...(payroll.invoiceLineCommissionIds||[])].map(String)
+        :type==='SaleCommission'?(payroll.saleCommissionIds||[]).map(String)
+        :(payroll.sharedSaleCommissionIds||[]).map(String);
+      const candidateState=candidateRows.map(({ledgerType,ledger})=>{
+        const ledgerId=String(ledger._id),linkedPayroll=payrollCandidates.find((payroll:any)=>String(payroll._id)===String(ledger.payrollId));
+        const memberships=payrollCandidates.flatMap((payroll:any)=>{
+          const ids=snapshotIds(ledgerType,payroll),occurrences=ids.filter((id:string)=>id===ledgerId).length;
+          return occurrences?[{payrollId:String(payroll._id),spaId:String(payroll.spaId),employeeId:String(payroll.staffId),month:payroll.month,status:payroll.status,occurrences}]:[];
+        });
+        return {ledgerType,id:ledgerId,spaId:String(ledger.spaId),employeeId:String(ledger.staffId),earnedAt:ledger.earnedAt?.toISOString?.()??String(ledger.earnedAt),vietnamMonth:spaDay(ledger.earnedAt).slice(0,7),payrollId:ledger.payrollId==null?null:String(ledger.payrollId),linkedPayroll:linkedPayroll?{id:String(linkedPayroll._id),spaId:String(linkedPayroll.spaId),employeeId:String(linkedPayroll.staffId),month:linkedPayroll.month,status:linkedPayroll.status}:null,memberships};
+      });
+      const draftInconsistencies=candidateState.filter((row:any)=>row.linkedPayroll?.status==='DRAFT'
+        &&(row.memberships.filter((membership:any)=>membership.payrollId===row.payrollId&&membership.status==='DRAFT').reduce((count:number,membership:any)=>count+membership.occurrences,0)!==1
+          ||row.memberships.some((membership:any)=>['APPROVED','PAID'].includes(membership.status))));
+      assert.deepEqual(draftInconsistencies,[],`Unexpected DRAFT payroll ledger relationship before savePayroll: ${JSON.stringify(draftInconsistencies)}`);
+      let draft:any;
+      try {
+        draft=await call('savePayroll',{staffId:String(person._id),month:currentMonth,bonus:0,deductions:0,note:''});
+      } catch(error) {
+        assert.fail(`savePayroll rejected with candidate ledger/payroll state: ${JSON.stringify(candidateState)}; error=${String((error as Error)?.message||error)}`);
+      }
       const saved=(await Payroll.findById(draft.id))!;
+      assert.equal(saved.status,'DRAFT');assert.equal(String(saved.staffId),String(person._id));assert.equal(saved.month,currentMonth);
       assert.equal(saved.commissionTotal,12000);assert.deepEqual(saved.invoiceLineCommissionIds.map(String),[String(payrollPreviewLine._id)]);
+      assert.equal((await InvoiceLineCommission.findById(payrollPreviewLine._id))!.payrollId,undefined,'DRAFT inclusion is a mutable projection and does not assign ledger ownership');
+      assert.equal(await Payroll.countDocuments({spaId,status:{$in:['APPROVED','PAID']},$or:[{commissionIds:payrollPreviewLine._id},{invoiceLineCommissionIds:payrollPreviewLine._id}]}),0,
+        'the new draft ledger is absent from all closed snapshots');
       const view=await readPayroll(actor,payrollQuery(new URLSearchParams({month:currentMonth,employee:String(person._id)})));
       assert.equal(view.summary.unsettled,12000);assert.equal(view.summary.unsettledCount,1);
     });
@@ -3084,17 +3205,28 @@ test('transactions: idempotency, cạnh tranh cọc/lượt dùng, quyền và c
       }
     });
     await t.test('late invoice business date: revenue, commissions, automatic drafts, receipt preservation and settled locks',()=>invoiceBusinessDateIntegration(extraSpaIds));
+    await t.test('invoice adjustment business date: real aggregation, four ledgers, projected payroll, rollback and settled snapshot protection',test=>invoiceAdjustmentBusinessDateIntegration(extraSpaIds,test));
     await t.test('package advisor replacement: preservation, rounding, chain, payroll, race and rollback',()=>invoiceReplacementIntegration(extraSpaIds));
     await t.test('P2 replacement: real transfer, distinct ledger timestamps, payroll periods and scoped legacy migration',()=>invoiceReplacementP2Integration(extraSpaIds));
+  } catch (error) {
+    hasPrimaryError = true;
+    primaryError = error;
   } finally {
-    if (spaId) {
-      const fixtureSpaIds = [spaId, ...extraSpaIds];
-      const imageBucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db!, { bucketName: 'product_images' });
-      const fixtureImages = await imageBucket.find({ 'metadata.spaId': { $in: fixtureSpaIds.map(String) } }).toArray();
-      for (const image of fixtureImages) await imageBucket.delete(image._id);
-      for (const model of allModels) if (model.schema.path('spaId')) await model.deleteMany({ spaId: { $in: fixtureSpaIds } });
-      await Spa.deleteMany({ _id: { $in: fixtureSpaIds } });
-    }
-    await mongoose.disconnect();
+    await finalizeIntegrationRun({
+      hasPrimaryError,
+      primaryError,
+      cleanup: async () => {
+        const fixtureSpaIds = [...new Set([...(spaId ? [spaId] : []), ...extraSpaIds])];
+        const connected = mongoose.connection.readyState === 1;
+        const db = connected ? mongoose.connection.db : undefined;
+        await cleanupIntegrationFixtures({
+          spaIds: connected ? fixtureSpaIds : [],
+          models: connected ? allModels : [],
+          Spa,
+          imageBucket: db ? () => new mongoose.mongo.GridFSBucket(db, { bucketName: 'product_images' }) : undefined,
+        });
+      },
+      disconnect: () => mongoose.disconnect(),
+    });
   }
 });

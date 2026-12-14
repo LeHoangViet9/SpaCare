@@ -6,6 +6,7 @@ import { syncProductCommission } from './product-commission';
 import { productCommissionTarget } from './product-commission-rules';
 import { openAdjustedCommissionEarnedAt, openCommissionEarnedAt } from './commission-period';
 import { invoiceCommissionDate, moveInvoiceCommissionPeriod } from './commission-business-date';
+import { assertTreatmentUseAdjustmentIndexReady } from './treatment-use-adjustment-indexes';
 import {optionalInvoiceDeadline} from './invoice-deadline';
 import { invoiceDiscount } from './invoice-discount';
 import { ensureGroupedPackageIndex } from './package-invoice-indexes';
@@ -17,7 +18,7 @@ import { saleablePackage } from './package-catalog';
 import { replacePackageAdvisor } from './invoice-replacement';
 import { coversVisit } from './appointment-checkout';
 import { invoiceDeletionBlock, repriceInvoiceItems } from './invoice-correction';
-import { hasSettledCommissionLedgers, legacySettledInvoiceLineIds } from './commission-settlement';
+import { hasSettledCommissionLedgers, settledCommissionLedgerIdSet } from './commission-settlement';
 import { sequenceInvoiceCode } from './invoice-code';
 import { queueAppointmentCreatedNotifications, queueInvoiceNotifications } from './notification-events';
 import { appointmentServiceIds } from './appointment-services';
@@ -26,6 +27,7 @@ import { serviceGroupName, serviceGroupKey } from './service-groups';
 import { CashCard, CashCardUse } from './models';
 import { invoiceCardInput, cashCardInputs, cardPayment, ensureCardService, ignoredLineAllocations } from './cash-card-rules';
 import { timedPackage, treatmentAvailable, treatmentUseRemaining, treatmentUsed, useToken, packageSnapshot, packageStartOnPurchase } from './treatment-rules';
+import { treatmentUseState, verifiedTreatmentUseCount } from './treatment-use-adjustment-rules';
 import { leavesOverlap, summarizeLeave, monthlyLeaveSalary } from './leave-rules';
 import { packageCommissionDelta, sharedCommissionDeltas } from './sale-commission';
 import { applyInvoiceLinePayment } from './invoice-line-payments';
@@ -268,6 +270,11 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
   } : {})};
   const fingerprint = sha(JSON.stringify({ action, data }));
   await connect();
+  // Index inspection must happen outside the transaction. A missing or
+  // conflicting unique index cannot safely protect one-time TreatmentUse returns.
+  if (op === 'applyInvoiceAdjustment' && (data as { returnUseIds?: string[] }).returnUseIds?.length) {
+    await assertTreatmentUseAdjustmentIndexReady();
+  }
   return mongoose.connection.transaction(
     async session => {
       // A per-spa write guard serializes competing writes, including day closure.
@@ -351,9 +358,11 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         ensure(purchase.status !== 'CANCELLED' || treatment.retainedAfterVoid, 'Chứng từ mua đã vô hiệu hóa và không giữ quyền lợi.', 409);
         ensure(String(purchase.customerId) === String(treatment.customerId), 'Chứng từ mua và gói không cùng khách.', 409);
         ensure(treatmentAvailable(treatment, day), 'Gói chưa đến ngày dùng, đã hết hạn, bảo lưu hoặc hết buổi.');
-        const recordedUseCount = await TreatmentUse.countDocuments({ ...scope, treatmentId: treatment._id }).session(session);
+        const useState=await treatmentUseState(actor.spaId,treatment._id,session);
+        const recordedUseCount=verifiedTreatmentUseCount(treatment,useState.uses,useState.adjustments);
         ensure(treatmentUseRemaining(treatment, recordedUseCount) > 0, 'Số lượt dùng đã đạt quyền lợi còn lại của gói.', 409);
-        return { purchase, recordedUseCount, remaining: treatmentUseRemaining(treatment, recordedUseCount) };
+        const nextSessionNumber=Math.max(recordedUseCount,...useState.uses.map((row:{sessionNumber?:number})=>Number.isSafeInteger(row.sessionNumber)?row.sessionNumber!:0))+1;
+        return { purchase, recordedUseCount, nextSessionNumber, remaining: treatmentUseRemaining(treatment, recordedUseCount) };
       };
       const commissionLedgerSnapshot = async (invoiceIds: unknown[]) => {
         const filter = { ...scope, invoiceId: { $in: invoiceIds } };
@@ -512,26 +521,31 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         invoice.saleCommissionAccrued=total; await invoice.save({session});
       };
       const pendingCommissions = async (staffId: string, month: string, ownerPayrollId?: unknown) => {
-        const ownership = ownerPayrollId
-          ? {$or:[{payrollId:{$exists:false}},{payrollId:null},{payrollId:ownerPayrollId}]}
-          : {$or:[{payrollId:{$exists:false}},{payrollId:null}]};
-        const filter = {...payrollCommissionPeriod({...scope,staffId,...ownership},month)};
-        const service = await Commission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
-        const lineCandidates = await InvoiceLineCommission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
-        // Production drafts before invoiceLineCommissionIds stored line IDs in commissionIds.
-        // An already approved/paid legacy payroll is immutable, so exclude those IDs without
-        // backfilling operational data. Drafts remain eligible and are normalized on approval.
-        const legacySettled = await legacySettledInvoiceLineIds(
-          { ...scope, staffId }, lineCandidates.map(c => c._id), session,
-        );
-        const line = lineCandidates.filter(c=>!legacySettled.has(String(c._id)));
-        const sale = await SaleCommission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
-        const shared = await SharedSaleCommission.find({...filter,cancelledAt:{$exists:false}}).sort({earnedAt:1,_id:1}).session(session);
+        const filter = {...payrollCommissionPeriod({...scope,staffId},month),cancelledAt:{$exists:false}};
+        const service = await Commission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const lineCandidates = await InvoiceLineCommission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const sale = await SaleCommission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const shared = await SharedSaleCommission.find(filter).sort({earnedAt:1,_id:1}).session(session);
+        const candidates = {
+          commission: service,
+          invoiceLineCommission: lineCandidates,
+          saleCommission: sale,
+          sharedSaleCommission: shared,
+        };
+        // Resolve every candidate before filtering. Ambiguous snapshot membership,
+        // stale payroll links, or missing membership must fail closed, never vanish.
+        const settled = await settledCommissionLedgerIdSet(scope, candidates, session);
+        const eligible = <T extends { _id: unknown; payrollId?: unknown }>(rows: T[]) => rows.filter(row =>
+          !settled.has(String(row._id)) && (row.payrollId == null || (ownerPayrollId != null && String(row.payrollId) === String(ownerPayrollId))));
+        const openService = eligible(service);
+          const openLines = eligible(lineCandidates);
+        const openSale = eligible(sale);
+        const openShared = eligible(shared);
         return [
-          ...service.map(c=>({...c.toObject(),ledgerType:'commission'})),
-          ...line.map(c=>({...c.toObject(),ledgerType:'invoiceLineCommission'})),
-          ...sale.map(c=>({...c.toObject(),ledgerType:'saleCommission'})),
-          ...shared.map(c=>({...c.toObject(),ledgerType:'sharedSaleCommission'})),
+          ...openService.map(c=>({...c.toObject(),ledgerType:'commission'})),
+          ...openLines.map(c=>({...c.toObject(),ledgerType:'invoiceLineCommission'})),
+          ...openSale.map(c=>({...c.toObject(),ledgerType:'saleCommission'})),
+          ...openShared.map(c=>({...c.toObject(),ledgerType:'sharedSaleCommission'})),
         ];
       };
       const newLineId = () => new mongoose.Types.ObjectId();
@@ -580,7 +594,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         ensure(!d.staffId || d.staffId === actor.id || actor.role === 'OWNER' || actor.cashier, 'Chỉ chủ spa hoặc thu ngân được chọn nhân viên thực hiện khác.', 403);
         const treatment = await get(Treatment, d.treatmentId);
         ensure(resolvedStaffId, `Chọn kỹ thuật viên cho ${lineLabel} (${treatment.name}).`);
-        const { purchase, recordedUseCount, remaining: remainingForUse } = await checkTreatmentUse(treatment);
+        const { purchase, recordedUseCount, nextSessionNumber, remaining: remainingForUse } = await checkTreatmentUse(treatment);
         if (d.remainingBefore !== undefined) {
           ensure(useToken(treatment) === d.remainingBefore, 'Số buổi đã thay đổi. Tải lại gói và yêu cầu khách ký lại.', 409);
         }
@@ -593,7 +607,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           ? await get(TreatmentUse, String(sharedInvoice.treatmentUseId)) : null;
         const confirmationUseId = firstUse?.signatureDigest === signatureDigest ? firstUse?._id : undefined;
         const confirmationMethod = d.signature ? (confirmationUseId ? 'INVOICE_SIGNATURE' : 'DRAWN_SIGNATURE') : 'STAFF_RECORDED';
-        const sessionNumber = treatmentUsed(treatment, recordedUseCount) + 1;
+        const sessionNumber = nextSessionNumber;
         const snapshot = JSON.stringify({ treatmentId: d.treatmentId, ...(appointmentId ? { appointmentId } : {}),
           customerId: String(ownerCustomer._id), customerName: ownerCustomer.name,
           ownerCustomerId: String(ownerCustomer._id), ownerCustomerName: ownerCustomer.name,
@@ -630,9 +644,9 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
         await recorded.save({session});
         linkedInvoiceId = String(sessionInvoice._id);
         if (!sharedInvoice && service && staff && line.commission) await accrueCommission(sessionInvoice, String(staff._id), 'TREATMENT_USE', String(line.lineId), performedAt, line.commission, line);
-        if (timedPackage(treatment)) treatment.usedSessions = sessionNumber;
+        if (timedPackage(treatment)) treatment.usedSessions = recordedUseCount + 1;
         else {
-          if(treatment.openingBalance) treatment.usedSessions=sessionNumber;
+          if(treatment.openingBalance) treatment.usedSessions=recordedUseCount+1;
           treatment.remaining = remainingForUse - 1;
           if (!treatment.remaining) treatment.status = 'COMPLETED';
         }
@@ -686,6 +700,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
       let target: any;
       let appointmentBefore: Record<string, unknown> | undefined;
       let linkedInvoiceId: string | undefined;
+      let commissionPeriods: Awaited<ReturnType<typeof moveInvoiceCommissionPeriod>> | undefined;
       let treatmentUseId: string | undefined;
       let replacementAppointmentId: string | undefined;
       let financialBefore: Record<string, unknown> | undefined;
@@ -751,6 +766,8 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           for(const day of new Set([oldDay,d.issuedOn])) {
             ensure(!await Day.exists({...scope,day,status:'CLOSED'}).session(session),'Ngày '+day+' đã chốt sổ. Chủ spa cần mở lại trước khi sửa ngày hóa đơn.',409);
           }
+          const proposedBusinessDate = d.issuedOn === oldDay ? invoice.createdAt : new Date(d.issuedOn+'T12:00:00+07:00');
+          await moveInvoiceCommissionPeriod(actor.spaId, { ...invoice.toObject(), createdAt: proposedBusinessDate }, invoice.createdAt, session, false);
           const receiptChanges: {receiptId:string;paymentId:string;amount:number;method:string;before:string;after:string}[]=[];
           if(d.adjustPaymentDates) {
             ensure(!invoice.refunded,'Hóa đơn đã hoàn tiền cần đối soát riêng trước khi sửa ngày thu.');
@@ -774,7 +791,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const before={createdAt:invoice.createdAt,recordedAt:invoice.recordedAt};
           const createdAt=d.issuedOn===oldDay ? invoice.createdAt : new Date(d.issuedOn+'T12:00:00+07:00');
           const recordedAt=invoice.recordedAt || invoice.createdAt;
-          const commissionPeriods = await moveInvoiceCommissionPeriod(actor.spaId, { ...invoice.toObject(), createdAt }, invoice.createdAt, session);
+          commissionPeriods = await moveInvoiceCommissionPeriod(actor.spaId, { ...invoice.toObject(), createdAt }, invoice.createdAt, session);
           await Invoice.updateOne({...scope,_id:invoice._id},{$set:{createdAt,recordedAt,updatedAt:new Date()}},{session,timestamps:false,overwriteImmutable:true});
           await create(Audit,{actorId:actor.id,action:op,targetId:invoice._id,details:{reason:d.reason,adjustPaymentDates:d.adjustPaymentDates,receiptChanges,commissionPeriods,before,after:{createdAt,recordedAt}}});
           return {id:String(invoice._id),invoiceId:String(invoice._id),message:d.adjustPaymentDates ? 'Đã điều chỉnh ngày hóa đơn và ngày thu tiền. Số tiền không đổi.' : 'Đã điều chỉnh ngày hóa đơn. Giữ nguyên tiền và lịch sử thực hiện.'};
@@ -985,7 +1002,8 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           const sourcePlans=await Treatment.find({...scope,invoiceId:target._id}).session(session);
           for(const plan of sourcePlans){
             const knownUnused=plan.packageType==='TIME'?plan.usedSessions===0:Number.isSafeInteger(plan.totalSessions)&&Number.isSafeInteger(plan.remaining)&&plan.totalSessions===plan.remaining;
-            ensure(plan.status==='CANCELLED'&&knownUnused&&treatmentUsed(plan,await TreatmentUse.countDocuments({...scope,treatmentId:plan._id}).session(session))===0,'Hóa đơn có quyền lợi gói/buổi đã dùng hoặc thiếu nguồn xác minh; không xác nhận lại như dịch vụ lẻ.',409);
+            const useState=await treatmentUseState(actor.spaId,plan._id,session);
+            ensure(plan.status==='CANCELLED'&&knownUnused&&treatmentUsed(plan,useState.effectiveCount)===0,'Hóa đơn có quyền lợi gói/buổi đã dùng hoặc thiếu nguồn xác minh; không xác nhận lại như dịch vụ lẻ.',409);
           }
           if (target.performedAt) { ensure(String(target.performedBy) === d.staffId||target.serviceItems?.some((item:any)=>String(item.performerId)===d.staffId), 'Dịch vụ đã ghi nhận cho nhân viên khác.', 409); break; }
           const fallback=await get(User,d.staffId);ensure(fallback.active,'Nhân viên không hoạt động.');
@@ -1478,6 +1496,15 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
             ensure(d.issuedOn <= spaDay(), 'Không nhập hóa đơn ngày tương lai.');
             ensure(!await Day.exists({...scope,day:d.issuedOn,status:'CLOSED'}).session(session), 'Ngày hóa đơn mới đã chốt sổ. Chủ spa cần mở lại trước khi sửa.',409);
           }
+          if (correctedDate) {
+            await moveInvoiceCommissionPeriod(
+              actor.spaId,
+              { ...target.toObject(), createdAt: correctedDate },
+              target.createdAt,
+              session,
+              false
+            );
+          }
           appointmentBefore=target.toObject();
           const plan=plans.find(p=>String(p.invoiceId)===String(target._id));
           if(cancelling) {
@@ -1562,7 +1589,14 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           }
           target.description=d.items && d.description===target.description ? target.serviceItems.map((item:any)=>item.name).join(' + ') : d.description; target.total=d.total; if (d.dueDate !== undefined) target.dueDate=d.dueDate; target.status=invoiceState(d.total,target.paid || 0);
           await target.save({session});
-          await moveInvoiceCommissionPeriod(actor.spaId, { ...target.toObject(), createdAt: correctedDate || target.createdAt }, target.createdAt, session);
+          if (correctedDate) {
+            commissionPeriods = await moveInvoiceCommissionPeriod(
+              actor.spaId,
+              { ...target.toObject(), createdAt: correctedDate },
+              target.createdAt,
+              session
+            );
+          }
           if(correctedDate) {
             // Mongoose timestamps make createdAt immutable by default. This scoped
             // correction is part of the same owner-only audited transaction.
@@ -1795,6 +1829,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
             ...d,
             serviceId: invoice.serviceId,
             customerId: invoice.customerId,
+            packageType: 'SESSIONS',
             remaining: d.totalSessions,
           });
           break;
@@ -1810,7 +1845,8 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
           ensure(String(invoice.customerId) === String(customer._id), 'Hóa đơn và gói không cùng khách.', 409);
           const service = await get(Service, d.serviceId);
           ensure(service.active || String(target.serviceId) === d.serviceId, 'Dịch vụ mới đã ngừng hoạt động.');
-          const recorded = await TreatmentUse.countDocuments({ ...scope, treatmentId: target._id }).session(session);
+          const useState=await treatmentUseState(actor.spaId,target._id,session);
+          const recorded=useState.effectiveCount;
           ensure(recorded === d.expectedUseCount, 'Lịch sử lượt dùng đã thay đổi. Tải lại và xem trước lại quyền lợi.', 409);
           let template;
           if(d.templateId){
@@ -1941,6 +1977,7 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
       }
       if (action !== 'checkout' && (invoiceCreationActions.has(op)||op==='completeAppointment')) await applyNewDiscount(await get(Invoice,linkedInvoiceId || String(target._id)));
       const details = { ...data } as Record<string, unknown>;
+      if (commissionPeriods && op === 'updateInvoice' && (data as any).issuedOn) details.commissionPeriods = commissionPeriods;
       // Deprecated input fields are accepted for old clients/idempotency fingerprints only.
       // Do not describe ignored line assignments as applied in a new operation's audit.
       delete details.lineAllocations;

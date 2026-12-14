@@ -1,5 +1,13 @@
 # Thiết kế chuyển đổi SpaCare
 
+## Giao diện CORRECT/VOID và hoàn buổi theo xác nhận OWNER — 08/12/2026
+
+Giữ InvoiceAdjustmentDialog hiện tại. CORRECT hiển thị khách và các dòng trước/sau; đổi khách chỉ mở khi backend cung cấp nguồn trong cùng spa và không có phụ thuộc cần đối soát. VOID có danh sách từng TreatmentUse: lượt có chữ ký/bằng chứng/lịch COMPLETED bị khóa, lượt còn lại OWNER có thể chọn. Chọn lượt yêu cầu checkbox “Tôi xác nhận khách chưa thực hiện dịch vụ này” và lý do. Preview hiển thị số dùng hiệu lực và remaining/usedSessions trước/sau. Khi counter lệch/thiếu nền, hiển thị lỗi backend có số counter, lịch sử hiệu lực hoặc trường nền thiếu để OWNER đối soát.
+
+J1 — theo OWNER: do `recordUse` luôn tạo TreatmentUse cùng evidence ghi nhận thực hiện và chưa có evidence source cho lượt bị ghi nhầm, toàn bộ candidate TreatmentUse hiện bị khóa để restoration. Appointment chỉ đủ bằng chứng liên kết khi khớp spa/treatment/customer/service và có trạng thái CANCELLED cùng lý do/Audit khớp; điều này không ghi đè evidence thực hiện của TreatmentUse.
+
+Lịch sử chi tiết hóa đơn, lịch sử dùng gói và hồ sơ khách giữ dòng TreatmentUse gốc, kèm giao dịch hoàn bù, OWNER/lý do/thời gian và trạng thái đã hoàn; mọi số dư/tiến độ vận hành tính lượt gốc trừ adjustment hợp lệ. Không thiết kế lại module khác.
+
 ## Origin Preview — 01/12/2026
 
 PROPOSED kỹ thuật: `request-origin.ts` tách allowlist thuần khỏi `auth.ts`; nguồn tin cậy là cấu hình server `APP_ORIGIN` và riêng Vercel Preview thêm `VERCEL_URL`/`VERCEL_BRANCH_URL` chính xác. Không suy từ request URL/header hoặc chấp nhận wildcard. Cấu hình sai bị bỏ qua, nguồn thiếu/null bị chặn. Không đổi schema, session, cookie hay xác thực mật khẩu. Kiểm thử thuần và handler login thật bao phủ domain deployment, nguồn ngoài/giả Host/Referer và Production.
@@ -100,7 +108,7 @@ prepareMistakenReceipts xác minh nguồn và sổ OPEN; applyMistakenReceipts t
 
 ## Form Sửa hóa đơn đầy đủ nội dung — 08/11/2026
 
-PROPOSED kỹ thuật theo BR-INV-CONTENT-001 CONFIRMED: workspace mở chi tiết với edit=1 rồi dựng InvoiceContentFields trong InvoiceAdjustmentDialog. Khách/thông tin chung → dịch vụ/sản phẩm/gói → ngày/tổng/nguồn thanh toán → lý do → đối chiếu/xác nhận. Nguồn từ invoice đã lưu, legacy một dòng được chiếu từ reference có sẵn; không suy đoán các gói legacy không có giá từng dòng. Form tạo không có giảm giá riêng; chênh lệch tổng cũ so với tổng dòng được giữ khi sửa dòng và hiện rõ ở preview, không đặt chính sách giảm giá mới.
+PROPOSED kỹ thuật theo BR-INV-CONTENT-001 CONFIRMED: workspace mở chi tiết với edit=1 rồi dựng InvoiceContentFields trong InvoiceAdjustmentDialog. Khách/thông tin chung → dịch vụ/sản phẩm/gói → ngày hóa đơn/tổng/nguồn thanh toán → lý do → đối chiếu/xác nhận. Ngày hóa đơn luôn lấy từ Invoice.createdAt theo ngày Việt Nam và vẫn hiện khi `correctionOnly` khóa tổng/thu; ngày được chỉnh độc lập, không gộp với một service correction thực sự. Hạn thanh toán là field riêng trong nội dung. Nguồn từ invoice đã lưu, legacy một dòng được chiếu từ reference có sẵn; không suy đoán các gói legacy không có giá từng dòng. Form tạo không có giảm giá riêng; chênh lệch tổng cũ so với tổng dòng được giữ khi sửa dòng và hiện rõ ở preview, không đặt chính sách giảm giá mới.
 
 Dùng lại CustomerPicker, SaleParticipants, danh mục saleablePackageTemplates. Dịch vụ có giá và KTV, sản phẩm có số lượng/đơn giá, gói có mẫu/giá/quyền lợi/ngày/khuyến mãi. Nút bỏ/thêm và từng trường khóa theo backend; giải thích ngắn cạnh nhóm. Các lượt đã xác nhận/người nhận, quà/thẻ/chữ ký là lịch sử giữ nguyên; không cấp buổi/quà/chữ ký mới từ sửa chứng từ. Nhận tiền mới dùng Thanh toán. Giữ phần sửa sai giao dịch đã có và ngày thực nhận độc lập.
 
@@ -733,34 +741,19 @@ Lớp cổng điều hướng Workspace cố định, xuyên suốt khung nhìn 
 Kiểm tra Chrome desktop trên trang CSS dài cho thấy thanh vẫn ở đáy khung nhìn tại vị trí cuộn 0/700/2500 và sau khi đổi chiều cao cửa sổ; không tràn ngang hoặc che điều khiển nội dung. Ca Selenium di động cũng kiểm tra vị trí portal và khung nhìn thấp hơn. Chưa xác minh hành vi trên trình duyệt Android/iOS thực; không tuyên bố đã nghiệm thu trên thiết bị.
 
 
-## Điều chỉnh riêng ngày hóa đơn đã thực hiện — 26/10/2026
+## Điều chỉnh ngày hóa đơn đã thực hiện — 26/10/2026
 
-CONFIRMED theo yêu cầu khắc phục hóa đơn buổi liệu trình bị chặn sau khi đã mở lại
-sổ: OWNER được điều chỉnh riêng ngày hóa đơn SERVICE/SESSION/PACKAGE/PRODUCT đã
-thực hiện hoặc có thanh toán; không mở quyền sửa giá, dịch vụ, số buổi hay lịch sử
-thanh toán. Trước đó updateInvoice chặn SESSION/liên kết buổi; ngoại lệ mới chỉ áp
-dụng action riêng correctInvoiceDate. Chứng từ nhập ban đầu và hóa đơn CANCELLED
-vẫn không dùng action này. Không sửa dữ liệu thật tự động trong phiên phát triển.
+CONFIRMED: OWNER có thể đổi riêng ngày nghiệp vụ của hóa đơn SERVICE/SESSION/PACKAGE/PRODUCT đủ điều kiện mà không mở quyền sửa giá, dịch vụ, số buổi hoặc lịch sử thanh toán. UI chỉ có một điểm vào “Sửa hóa đơn”; với hóa đơn đã thực hiện/đã thanh toán hoặc bị khóa `correctionOnly`, ngày và lý do được gửi qua `previewInvoiceAdjustment`, sau đó xác nhận bằng `applyInvoiceAdjustment`. UI không có nút sửa ngày riêng và không gọi `correctInvoiceDate`. Hóa đơn nhập ban đầu và hóa đơn CANCELLED không được sửa theo luồng này.
 
-PROPOSED kỹ thuật / API: POST /api/operations action correctInvoiceDate,
-data strict {id,expectedUpdatedAt,issuedOn:YYYY-MM-DD,reason}. Backend lấy actor/spa
-từ phiên active, kiểm OWNER, đúng spa, phiên bản, ngày thực/không tương lai và cả
-ngày cũ/ngày mới không CLOSED. Cần mở lại ngày đã chốt trước khi điều chỉnh. Không
-yêu cầu ngày mới đã mở sổ vì không ghi dòng tiền. Ngày mới khác ngày cũ dùng 12:00
-Việt Nam cho Invoice.createdAt; cùng ngày giữ giờ cũ. Giữ Invoice.recordedAt; chứng
-từ cũ thiếu trường này dùng createdAt trước đổi làm thời điểm ghi nhận ban đầu.
-Chỉ cập nhật createdAt/recordedAt/updatedAt, không ghi Payment/CashEntry, không đổi
-performedAt, chữ ký/snapshot/digest TreatmentUse, quyền lợi Treatment, Commission,
-ngày bắt đầu/hết hạn gói hay lịch hẹn. Vì thế số liệu hóa đơn theo ngày đổi theo
-ngày mới, còn sổ tiền/hoa hồng/thực hiện vẫn theo thời điểm ghi nhận riêng.
-Control transaction, idempotency fingerprint và audit metadata trước/sau cùng lý
-do được giữ. UI có nút Sửa ngày hóa đơn tại danh sách/chi tiết; Sửa hóa đơn trên
-buổi liệu trình/đã thanh toán mở form chỉ gồm ngày và lý do. Không schema/index hay
-migration mới, không xóa/tạo lại hóa đơn hoặc bút toán để thay ngày.
+`correctInvoiceDate` vẫn tồn tại như action backend legacy cho caller tương thích/được gọi trực tiếp; đây không phải đường đi của dialog hiện tại. Action này nhận payload strict `{id, expectedUpdatedAt, issuedOn, adjustPaymentDates?, reason}`, lấy OWNER và spa từ phiên đã xác thực, kiểm tra phiên bản, ngày hợp lệ/không tương lai, hóa đơn không phải opening balance/CANCELLED và ngày cũ/mới không CLOSED. `adjustPaymentDates` chỉ là ý định legacy tường minh để đổi ngày CashEntry trực tiếp sau khi kiểm tra các liên kết và sổ ngày; dialog hiện tại không gửi cờ này.
+
+Đổi ngày nghiệp vụ chuyển `earnedAt` của commission ledger đủ điều kiện, chưa thuộc snapshot Payroll đã chốt, sang ngày hóa đơn mới trong cùng transaction; giữ nguyên identity, amount, beneficiary và attribution. Ledger thuộc snapshot Payroll APPROVED/PAID không bị di chuyển hoặc sửa. DRAFT Payroll liên quan được tính lại theo các ledger sau correction. Nếu settled ledger khiến việc chuyển kỳ làm thay đổi kỳ đã chốt, thao tác bị từ chối; validation snapshot không duy nhất hoặc không khớp fail closed. Ngày mới khác ngày cũ dùng 12:00 Việt Nam cho `Invoice.createdAt`; cùng ngày giữ giờ cũ. `recordedAt` giữ thời điểm ghi nhận ban đầu; chứng từ cũ thiếu trường này dùng `createdAt` trước sửa. Không đổi `performedAt`, chữ ký/snapshot/digest TreatmentUse, quyền lợi Treatment, ngày bắt đầu/hết hạn gói hay lịch hẹn. Luồng chỉ sửa ngày không thay đổi Invoice total, debt, Payment, CashEntry hoặc ngày receipt/thu tiền. `updatedAt`, Control, idempotency và audit trước/sau vẫn được cập nhật trong transaction.
+
+Không thêm schema/index/migration; không xóa hoặc tạo lại hóa đơn/bút toán để đổi ngày.
 
 
 ## Một điểm vào sửa hóa đơn — 26/10/2026
-Theo yêu cầu mới nhất, bỏ nút Sửa ngày hóa đơn riêng ở danh sách/chi tiết. Chỉ dùng Sửa hóa đơn; ngày nằm trong form sửa. Với hóa đơn đã thực hiện/đã thanh toán hoặc có buổi liệu trình/sản phẩm, form chỉ cho đổi ngày và nhập lý do qua correctInvoiceDate. Hóa đơn còn đủ điều kiện sửa nội dung/giá dùng updateInvoice như trước. Giữ nguyên phân quyền, kiểm sổ, transaction, idempotency và audit của cả hai action.
+Theo yêu cầu mới nhất, bỏ nút Sửa ngày hóa đơn riêng ở danh sách/chi tiết. Chỉ dùng Sửa hóa đơn; ngày nằm trong form sửa. Với hóa đơn đã thực hiện/đã thanh toán hoặc có buổi liệu trình/sản phẩm, form chỉ cho đổi ngày và nhập lý do qua luồng `previewInvoiceAdjustment` / `applyInvoiceAdjustment`; không gộp ngày với đính chính dịch vụ/KTV thực sự. Hóa đơn còn đủ điều kiện sửa nội dung/giá dùng luồng CORRECT hiện có. `correctInvoiceDate` chỉ còn là action backend legacy, không phải API mà dialog Sửa hóa đơn hiện tại gọi. Giữ nguyên phân quyền, kiểm sổ, transaction, idempotency và audit của các luồng tương ứng.
 
 
 ### Điều chỉnh ngày thu khi nhập hóa đơn muộn (2026-10-26)

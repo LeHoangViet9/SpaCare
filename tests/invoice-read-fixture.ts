@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
-import { Invoice, Customer, Treatment, TreatmentUse, Audit, Spa, Appointment, Payment, CashEntry, User } from '../src/lib/models';
+import { Invoice, Customer, Treatment, TreatmentUse, TreatmentUseAdjustment, Audit, Spa, Appointment, Payment, CashEntry, User } from '../src/lib/models';
 import { invoiceExport } from '../src/lib/export-read';
 import { readTreatmentSignature } from '../src/lib/treatment-signature';
 import { readInvoice } from '../src/lib/invoice-read';
@@ -22,6 +22,7 @@ mock.method(Spa, 'findById', () => query({ name: 'SpaCare' }));
 mock.method(Treatment, 'find', () => query([{ _id: packageId, name: 'Package' }]));
 mock.method(TreatmentUse, 'countDocuments', async (filter: any) => { queried = filter; return 7; });
 mock.method(TreatmentUse, 'find', () => query([{ _id: 'use', treatmentId: packageId, actorId, signature, sessionNumber: 2, performedAt: new Date() }]));
+mock.method(TreatmentUseAdjustment, 'find', () => query([]));
 mock.method(Audit, 'find', () => query([]));
 mock.method(Appointment, 'find', () => query([{ _id: 'appointment', staffId: actorId, status: 'COMPLETED', treatmentId: 'treatment' }]));
 const owner: Actor = { id: actorId, spaId, name: 'Owner', role: 'OWNER', cashier: true };
