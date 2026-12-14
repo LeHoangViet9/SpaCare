@@ -150,11 +150,16 @@ test('write freeze keeps workspace GET behind authentication while allowing auth
     assert.equal(unauthenticated.status, 307);
     assert.ok(unauthenticated.headers.get('location')?.includes('/login?returnTo='));
 
-    const serverActionPost = middleware(new NextRequest('http://localhost:3000/workspace', {
-      method: 'POST', headers: { cookie: 'spacare_session=synthetic-session-token' },
-    }));
-    assert.equal(serverActionPost.status, 503);
-    assert.equal((await serverActionPost.json()).code, 'WRITE_FREEZE');
+    for (const path of ['/workspace', '/workspace/invoices']) {
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
+        const frozenWrite = middleware(new NextRequest(new URL(path, 'http://localhost:3000'), {
+          method, headers: { cookie: 'spacare_session=synthetic-session-token', 'next-action': 'synthetic-action-id' },
+        }));
+        assert.equal(frozenWrite.status, 503, `${method} ${path} must be rejected directly`);
+        assert.equal((await frozenWrite.json()).code, 'WRITE_FREEZE');
+        assert.equal(frozenWrite.headers.get('x-middleware-rewrite'), null, 'frozen actions must not be rewritten');
+      }
+    }
   } finally {
     if (previous === undefined) delete process.env.SPACARE_WRITE_FREEZE;
     else process.env.SPACARE_WRITE_FREEZE = previous;

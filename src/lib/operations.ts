@@ -6,6 +6,7 @@ import { syncProductCommission } from './product-commission';
 import { productCommissionTarget } from './product-commission-rules';
 import { openAdjustedCommissionEarnedAt, openCommissionEarnedAt } from './commission-period';
 import { invoiceCommissionDate, moveInvoiceCommissionPeriod } from './commission-business-date';
+import { assertTreatmentUseAdjustmentIndexReady } from './treatment-use-adjustment-indexes';
 import {optionalInvoiceDeadline} from './invoice-deadline';
 import { invoiceDiscount } from './invoice-discount';
 import { ensureGroupedPackageIndex } from './package-invoice-indexes';
@@ -269,6 +270,11 @@ export async function operate(initial: Actor, action: string, raw: unknown, key:
   } : {})};
   const fingerprint = sha(JSON.stringify({ action, data }));
   await connect();
+  // Index inspection must happen outside the transaction. A missing or
+  // conflicting unique index cannot safely protect one-time TreatmentUse returns.
+  if (op === 'applyInvoiceAdjustment' && (data as { returnUseIds?: string[] }).returnUseIds?.length) {
+    await assertTreatmentUseAdjustmentIndexReady();
+  }
   return mongoose.connection.transaction(
     async session => {
       // A per-spa write guard serializes competing writes, including day closure.
