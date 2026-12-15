@@ -455,6 +455,19 @@ function logDatabaseMismatchDiagnostic(environment, target, expectedDatabase) {
   } catch { /* Diagnostics must not alter database error handling. */ }
 }
 
+function logUriDatabaseMismatchDiagnostic(environment, pathExists, pathCanonical, uriDatabaseMatchesTarget) {
+  if (!ENVIRONMENTS.has(environment)) return;
+  try {
+    console.error(JSON.stringify({
+      event: 'mongo.uri_database_mismatch',
+      environment,
+      pathExists,
+      pathCanonical,
+      uriDatabaseMatchesTarget,
+    }));
+  } catch { /* Diagnostics must not alter database error handling. */ }
+}
+
 function isLoopback(hostname) {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   return host === 'localhost' || host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host);
@@ -586,9 +599,16 @@ export function resolveMongoTarget(env, rawUri = env.MONGODB_URI) {
   try {
     database = decodeURIComponent(uri.pathname.slice(1));
   } catch {
+    logUriDatabaseMismatchDiagnostic(environment, false, false, false);
     reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
   }
-  if (!database || uri.pathname !== `/${database}` || database !== target.database) reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
+  const pathExists = Boolean(database);
+  const pathCanonical = uri.pathname === `/${database}`;
+  const uriDatabaseMatchesTarget = database === target.database;
+  if (!pathExists || !pathCanonical || !uriDatabaseMatchesTarget) {
+    logUriDatabaseMismatchDiagnostic(environment, pathExists, pathCanonical, uriDatabaseMatchesTarget);
+    reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
+  }
 
   const uriReplicaSet = uri.searchParams.get('replicaSet')?.trim() || '';
   const envReplicaSet = env.SPACARE_MONGODB_REPLICA_SET?.trim() || '';

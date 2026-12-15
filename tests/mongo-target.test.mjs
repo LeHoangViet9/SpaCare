@@ -77,6 +77,66 @@ test('database mismatch diagnostic only logs safe comparison metadata and preser
   });
 });
 
+test('canonical Preview database path accepts query strings', () => {
+  const target = resolveMongoTarget(previewEnv({
+    MONGODB_URI: 'mongodb+srv://preview.example.test/spacare_preview?retryWrites=true&appName=preview-marker',
+  }));
+  assert.equal(target.database, 'spacare_preview');
+});
+
+test('URI database mismatch diagnostic reports exact path checks without exposing URI data', () => {
+  const cases = [
+    {
+      uri: 'mongodb+srv://preview.example.test/spacare%5Fpreview?query-marker=hidden',
+      expected: { pathExists: true, pathCanonical: false, uriDatabaseMatchesTarget: true },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test/spacare_preview/?query-marker=hidden',
+      expected: { pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test//spacare_preview?query-marker=hidden',
+      expected: { pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test?query-marker=hidden',
+      expected: { pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test/spacare%ZZ?query-marker=hidden',
+      expected: { pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false },
+    },
+  ];
+
+  for (const { uri, expected } of cases) {
+    const records = [];
+    const originalError = console.error;
+    console.error = message => records.push(String(message));
+    try {
+      assert.throws(
+        () => resolveMongoTarget(previewEnv({ MONGODB_URI: uri })),
+        error => error instanceof MongoTargetConfigError && error.code === 'PRE_CONNECT_URI_DATABASE_MISMATCH',
+      );
+    } finally {
+      console.error = originalError;
+    }
+
+    assert.equal(records.length, 1);
+    const record = JSON.parse(records[0]);
+    assert.deepEqual(record, {
+      event: 'mongo.uri_database_mismatch',
+      environment: 'preview',
+      ...expected,
+    });
+    for (const marker of [
+      'preview.example.test',
+      'spacare_preview',
+      'query-marker',
+      'hidden',
+    ]) assert.equal(records[0].includes(marker), false);
+  }
+});
+
 test('Preview rejects every exact Production hostname even when the database differs', () => {
   const env = previewEnv({
     SPACARE_MONGODB_ALLOWED_HOSTS: JSON.stringify({
