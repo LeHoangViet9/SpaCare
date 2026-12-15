@@ -487,7 +487,7 @@ export default function Workspace() {
                 { key: 'opening', label: 'Số tiền đầu ngày mới (VNĐ)', type: 'number', min: 0, max: 1_000_000_000_000 },
                 reasonField,
               ], { id: r._id, day: r.day, expectedOpening: r.opening, opening: r.opening },
-              `Số tiền hiện tại: ${vnd(r.opening)}. Xác nhận số tiền mới; hệ thống sẽ tính lại số dư từ các giao dịch hiện có và không thay đổi giao dịch thu/chi.`)}>Điều chỉnh tiền đầu ngày</button>
+              `Số tiền hiện tại: ${vnd(r.opening)}. Xác nhận số tiền mới; hệ thống sẽ tính lại số dư từ các giao dịch hiện có và không thay đổi giao dịch thu/chi.`)}>Điều chỉnh</button>
               <button onClick={() => open('Chốt sổ cuối ngày', 'closeDay', [{ key: 'counted', label: 'Tiền mặt đếm thực tế (VNĐ)', type: 'number', min: 0 }, noteField], { day: r.day, expectedPreview:r.liveExpected,opening:r.opening,cashIn:r.cashIn,cashOut:r.cashOut,bankIn:r.bankIn,bankOut:r.bankOut,bankNet:r.liveBankNet,expectedFlowPreview:{opening:r.opening,cashIn:r.cashIn,cashOut:r.cashOut,bankIn:r.bankIn,bankOut:r.bankOut} })}>Kiểm đếm & chốt</button>
             </div>
           : owner ? <button key="reopen" onClick={() => open('Mở lại sổ · chỉ chủ spa', 'reopenDay', [reasonField], { day: r.day })}>Mở lại</button> : '—',
