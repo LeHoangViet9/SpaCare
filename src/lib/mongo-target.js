@@ -455,8 +455,16 @@ function logDatabaseMismatchDiagnostic(environment, target, expectedDatabase) {
   } catch { /* Diagnostics must not alter database error handling. */ }
 }
 
-function logUriDatabaseMismatchDiagnostic(environment, pathExists, pathCanonical, uriDatabaseMatchesTarget) {
+function logUriDatabaseMismatchDiagnostic(environment, database, targetDatabase, pathExists, pathCanonical, uriDatabaseMatchesTarget) {
   if (!ENVIRONMENTS.has(environment)) return;
+  const uriDatabaseMatchesTargetIgnoringCase = typeof database === 'string'
+    && typeof targetDatabase === 'string'
+    && database.toLowerCase() === targetDatabase.toLowerCase();
+  const uriDatabaseMatchesTargetAfterTrim = typeof database === 'string'
+    && typeof targetDatabase === 'string'
+    && database.trim() === targetDatabase.trim();
+  const uriDatabaseHasLeadingOrTrailingSlash = typeof database === 'string'
+    && (database.startsWith('/') || database.endsWith('/'));
   try {
     console.error(JSON.stringify({
       event: 'mongo.uri_database_mismatch',
@@ -464,6 +472,11 @@ function logUriDatabaseMismatchDiagnostic(environment, pathExists, pathCanonical
       pathExists,
       pathCanonical,
       uriDatabaseMatchesTarget,
+      uriDatabaseLength: typeof database === 'string' ? database.length : null,
+      targetDatabaseLength: typeof targetDatabase === 'string' ? targetDatabase.length : null,
+      uriDatabaseMatchesTargetIgnoringCase,
+      uriDatabaseMatchesTargetAfterTrim,
+      uriDatabaseHasLeadingOrTrailingSlash,
     }));
   } catch { /* Diagnostics must not alter database error handling. */ }
 }
@@ -599,14 +612,14 @@ export function resolveMongoTarget(env, rawUri = env.MONGODB_URI) {
   try {
     database = decodeURIComponent(uri.pathname.slice(1));
   } catch {
-    logUriDatabaseMismatchDiagnostic(environment, false, false, false);
+    logUriDatabaseMismatchDiagnostic(environment, undefined, target.database, false, false, false);
     reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
   }
   const pathExists = Boolean(database);
   const pathCanonical = uri.pathname === `/${database}`;
   const uriDatabaseMatchesTarget = database === target.database;
   if (!pathExists || !pathCanonical || !uriDatabaseMatchesTarget) {
-    logUriDatabaseMismatchDiagnostic(environment, pathExists, pathCanonical, uriDatabaseMatchesTarget);
+    logUriDatabaseMismatchDiagnostic(environment, database, target.database, pathExists, pathCanonical, uriDatabaseMatchesTarget);
     reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
   }
 

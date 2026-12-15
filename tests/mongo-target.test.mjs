@@ -88,23 +88,57 @@ test('URI database mismatch diagnostic reports exact path checks without exposin
   const cases = [
     {
       uri: 'mongodb+srv://preview.example.test/spacare%5Fpreview?query-marker=hidden',
-      expected: { pathExists: true, pathCanonical: false, uriDatabaseMatchesTarget: true },
+      expected: {
+        pathExists: true, pathCanonical: false, uriDatabaseMatchesTarget: true,
+        uriDatabaseLength: 15, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: true, uriDatabaseMatchesTargetAfterTrim: true,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
     },
     {
       uri: 'mongodb+srv://preview.example.test/spacare_preview/?query-marker=hidden',
-      expected: { pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false },
+      expected: {
+        pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 16, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: true,
+      },
     },
     {
       uri: 'mongodb+srv://preview.example.test//spacare_preview?query-marker=hidden',
-      expected: { pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false },
+      expected: {
+        pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 16, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: true,
+      },
     },
     {
       uri: 'mongodb+srv://preview.example.test?query-marker=hidden',
-      expected: { pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false },
+      expected: {
+        pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 0, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
     },
     {
       uri: 'mongodb+srv://preview.example.test/spacare%ZZ?query-marker=hidden',
-      expected: { pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false },
+      expected: {
+        pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: null, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test/SPACARE_PREVIEW?query-marker=hidden',
+      expected: {
+        pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 15, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: true, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
     },
   ];
 
@@ -131,6 +165,7 @@ test('URI database mismatch diagnostic reports exact path checks without exposin
     for (const marker of [
       'preview.example.test',
       'spacare_preview',
+      'SPACARE_PREVIEW',
       'query-marker',
       'hidden',
     ]) assert.equal(records[0].includes(marker), false);
