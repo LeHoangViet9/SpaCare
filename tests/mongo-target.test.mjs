@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
-import { resolveMongoTarget, assertConnectedMongoTarget } from '../src/lib/mongo-target.js';
+import { MongoTargetConfigError, resolveMongoTarget, assertConnectedMongoTarget } from '../src/lib/mongo-target.js';
 const { runPlatformAdminSetup } = await tsImport('../scripts/setup-platform-admin.ts', import.meta.url);
 
 const allowlist = JSON.stringify({
@@ -49,6 +49,32 @@ test('Mongo target requires exact Preview host and database plus an independent 
       }),
     }),
   ]) assert.throws(() => resolveMongoTarget(env));
+});
+
+test('database mismatch diagnostic only logs safe comparison metadata and preserves the error code', () => {
+  const records = [];
+  const originalError = console.error;
+  console.error = message => records.push(String(message));
+  try {
+    assert.throws(
+      () => resolveMongoTarget(previewEnv({
+        SPACARE_TARGET_DATABASE: 'sensitive_expected_database',
+        MONGODB_URI: 'mongodb+srv://diagnostic-host-marker.example.test/spacare_preview',
+      })),
+      error => error instanceof MongoTargetConfigError && error.code === 'PRE_CONNECT_DATABASE_MISMATCH',
+    );
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(records.length, 1);
+  assert.deepEqual(JSON.parse(records[0]), {
+    event: 'mongo.database_mismatch',
+    environment: 'preview',
+    targetDatabaseExists: true,
+    expectedDatabaseExists: true,
+    databaseMatch: false,
+  });
 });
 
 test('Preview rejects every exact Production hostname even when the database differs', () => {
