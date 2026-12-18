@@ -445,6 +445,42 @@ function reject(code = 'PRE_CONNECT_CONFIG_INVALID') {
   throw new MongoTargetConfigError(code);
 }
 
+function logDatabaseMismatchDiagnostic(environment, target, expectedDatabase) {
+  if (!ENVIRONMENTS.has(environment)) return;
+  const targetDatabaseExists = typeof target?.database === 'string' && target.database.length > 0;
+  const expectedDatabaseExists = typeof expectedDatabase === 'string' && expectedDatabase.length > 0;
+  const databaseMatch = targetDatabaseExists && expectedDatabaseExists && target.database === expectedDatabase;
+  try {
+    console.error(JSON.stringify({ event: 'mongo.database_mismatch', environment, targetDatabaseExists, expectedDatabaseExists, databaseMatch }));
+  } catch { /* Diagnostics must not alter database error handling. */ }
+}
+
+function logUriDatabaseMismatchDiagnostic(environment, database, targetDatabase, pathExists, pathCanonical, uriDatabaseMatchesTarget) {
+  if (!ENVIRONMENTS.has(environment)) return;
+  const uriDatabaseMatchesTargetIgnoringCase = typeof database === 'string'
+    && typeof targetDatabase === 'string'
+    && database.toLowerCase() === targetDatabase.toLowerCase();
+  const uriDatabaseMatchesTargetAfterTrim = typeof database === 'string'
+    && typeof targetDatabase === 'string'
+    && database.trim() === targetDatabase.trim();
+  const uriDatabaseHasLeadingOrTrailingSlash = typeof database === 'string'
+    && (database.startsWith('/') || database.endsWith('/'));
+  try {
+    console.error(JSON.stringify({
+      event: 'mongo.uri_database_mismatch',
+      environment,
+      pathExists,
+      pathCanonical,
+      uriDatabaseMatchesTarget,
+      uriDatabaseLength: typeof database === 'string' ? database.length : null,
+      targetDatabaseLength: typeof targetDatabase === 'string' ? targetDatabase.length : null,
+      uriDatabaseMatchesTargetIgnoringCase,
+      uriDatabaseMatchesTargetAfterTrim,
+      uriDatabaseHasLeadingOrTrailingSlash,
+    }));
+  } catch { /* Diagnostics must not alter database error handling. */ }
+}
+
 function isLoopback(hostname) {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   return host === 'localhost' || host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host);
@@ -543,7 +579,10 @@ export function resolveMongoTarget(env, rawUri = env.MONGODB_URI) {
   const target = allowlist.get(environment);
   const expectedDatabase = env.SPACARE_TARGET_DATABASE;
   if (!target) reject('PRE_CONNECT_ALLOWLIST_TARGET_MISSING');
-  if (!expectedDatabase || target.database !== expectedDatabase) reject('PRE_CONNECT_DATABASE_MISMATCH');
+  if (!expectedDatabase || target.database !== expectedDatabase) {
+    logDatabaseMismatchDiagnostic(environment, target, expectedDatabase);
+    reject('PRE_CONNECT_DATABASE_MISMATCH');
+  }
 
   if (environment === 'preview') {
     const production = allowlist.get('production');
@@ -573,9 +612,16 @@ export function resolveMongoTarget(env, rawUri = env.MONGODB_URI) {
   try {
     database = decodeURIComponent(uri.pathname.slice(1));
   } catch {
+    logUriDatabaseMismatchDiagnostic(environment, undefined, target.database, false, false, false);
     reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
   }
-  if (!database || uri.pathname !== `/${database}` || database !== target.database) reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
+  const pathExists = Boolean(database);
+  const pathCanonical = uri.pathname === `/${database}`;
+  const uriDatabaseMatchesTarget = database === target.database;
+  if (!pathExists || !pathCanonical || !uriDatabaseMatchesTarget) {
+    logUriDatabaseMismatchDiagnostic(environment, database, target.database, pathExists, pathCanonical, uriDatabaseMatchesTarget);
+    reject('PRE_CONNECT_URI_DATABASE_MISMATCH');
+  }
 
   const uriReplicaSet = uri.searchParams.get('replicaSet')?.trim() || '';
   const envReplicaSet = env.SPACARE_MONGODB_REPLICA_SET?.trim() || '';

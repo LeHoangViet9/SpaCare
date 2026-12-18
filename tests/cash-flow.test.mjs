@@ -155,6 +155,11 @@ test('overview, report, CSV, and day close share the same correction rule', asyn
  assert.ok(reportsUi.includes("['Theo phương thức']"));
  assert.ok(workspaceUi.includes('data.totals.cashInflow'));
  assert.ok(workspaceUi.includes('data.totals.bankInflow'));
+ assert.ok(workspaceUi.includes('Metric title="Chi" value={vnd(data.totals.outflow)}'));
+ assert.ok(!workspaceUi.includes('Metric title="Cọc còn sử dụng"'));
+ assert.equal(overview.outgoing, report.outgoing);
+ const actualExpense = summarize([...entries, { day, direction: 'OUT', method: 'CASH', amount: 80, kind: 'EXPENSE' }]);
+ assert.equal(actualExpense.days.get(day).outgoing, actualExpense.outgoing);
  assert.ok(workspaceUi.includes('bankNet:r.liveBankNet'));
  assert.ok(workspaceUi.includes('Chuyển khoản ròng: {vnd(r.liveBankNet)}'));
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tsImport } from 'tsx/esm/api';
-import { resolveMongoTarget, assertConnectedMongoTarget } from '../src/lib/mongo-target.js';
+import { MongoTargetConfigError, resolveMongoTarget, assertConnectedMongoTarget } from '../src/lib/mongo-target.js';
 const { runPlatformAdminSetup } = await tsImport('../scripts/setup-platform-admin.ts', import.meta.url);
 
 const allowlist = JSON.stringify({
@@ -49,6 +49,127 @@ test('Mongo target requires exact Preview host and database plus an independent 
       }),
     }),
   ]) assert.throws(() => resolveMongoTarget(env));
+});
+
+test('database mismatch diagnostic only logs safe comparison metadata and preserves the error code', () => {
+  const records = [];
+  const originalError = console.error;
+  console.error = message => records.push(String(message));
+  try {
+    assert.throws(
+      () => resolveMongoTarget(previewEnv({
+        SPACARE_TARGET_DATABASE: 'sensitive_expected_database',
+        MONGODB_URI: 'mongodb+srv://diagnostic-host-marker.example.test/spacare_preview',
+      })),
+      error => error instanceof MongoTargetConfigError && error.code === 'PRE_CONNECT_DATABASE_MISMATCH',
+    );
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(records.length, 1);
+  assert.deepEqual(JSON.parse(records[0]), {
+    event: 'mongo.database_mismatch',
+    environment: 'preview',
+    targetDatabaseExists: true,
+    expectedDatabaseExists: true,
+    databaseMatch: false,
+  });
+});
+
+test('canonical Preview database path accepts query strings', () => {
+  const target = resolveMongoTarget(previewEnv({
+    MONGODB_URI: 'mongodb+srv://preview.example.test/spacare_preview?retryWrites=true&appName=preview-marker',
+  }));
+  assert.equal(target.database, 'spacare_preview');
+});
+
+test('URI database mismatch diagnostic reports exact path checks without exposing URI data', () => {
+  const cases = [
+    {
+      uri: 'mongodb+srv://preview.example.test/spacare%5Fpreview?query-marker=hidden',
+      expected: {
+        pathExists: true, pathCanonical: false, uriDatabaseMatchesTarget: true,
+        uriDatabaseLength: 15, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: true, uriDatabaseMatchesTargetAfterTrim: true,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test/spacare_preview/?query-marker=hidden',
+      expected: {
+        pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 16, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: true,
+      },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test//spacare_preview?query-marker=hidden',
+      expected: {
+        pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 16, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: true,
+      },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test?query-marker=hidden',
+      expected: {
+        pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 0, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test/spacare%ZZ?query-marker=hidden',
+      expected: {
+        pathExists: false, pathCanonical: false, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: null, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: false, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
+    },
+    {
+      uri: 'mongodb+srv://preview.example.test/SPACARE_PREVIEW?query-marker=hidden',
+      expected: {
+        pathExists: true, pathCanonical: true, uriDatabaseMatchesTarget: false,
+        uriDatabaseLength: 15, targetDatabaseLength: 15,
+        uriDatabaseMatchesTargetIgnoringCase: true, uriDatabaseMatchesTargetAfterTrim: false,
+        uriDatabaseHasLeadingOrTrailingSlash: false,
+      },
+    },
+  ];
+
+  for (const { uri, expected } of cases) {
+    const records = [];
+    const originalError = console.error;
+    console.error = message => records.push(String(message));
+    try {
+      assert.throws(
+        () => resolveMongoTarget(previewEnv({ MONGODB_URI: uri })),
+        error => error instanceof MongoTargetConfigError && error.code === 'PRE_CONNECT_URI_DATABASE_MISMATCH',
+      );
+    } finally {
+      console.error = originalError;
+    }
+
+    assert.equal(records.length, 1);
+    const record = JSON.parse(records[0]);
+    assert.deepEqual(record, {
+      event: 'mongo.uri_database_mismatch',
+      environment: 'preview',
+      ...expected,
+    });
+    for (const marker of [
+      'preview.example.test',
+      'spacare_preview',
+      'SPACARE_PREVIEW',
+      'query-marker',
+      'hidden',
+    ]) assert.equal(records[0].includes(marker), false);
+  }
 });
 
 test('Preview rejects every exact Production hostname even when the database differs', () => {
